@@ -288,6 +288,24 @@ window.addEventListener('online',()=>{
  pill();
 });
 window.addEventListener('offline',()=>{say('Offline mode: system chal raha hai, data is device par save ho raha hai.');pill();});
+/* Owner PIN reset: sirf signed-in Main Owner, login password verify karke */
+function aqPasswordModal(title){return new Promise(resolve=>{const ov=document.createElement('div');ov.style.cssText='position:fixed;inset:0;z-index:2147483100;display:flex;align-items:center;justify-content:center;background:rgba(15,23,42,.55)';const card=document.createElement('div');card.style.cssText='background:#fff;border-radius:14px;padding:22px 24px;box-shadow:0 20px 60px rgba(0,0,0,.35);max-width:92vw;width:340px;box-sizing:border-box;text-align:center';card.innerHTML='<h3 style="margin:0 0 6px;font:700 16px Inter,system-ui,sans-serif;color:#17324d">Owner PIN Reset</h3><p style="margin:0 0 12px;font:13px Inter,system-ui,sans-serif;color:#475569;line-height:1.45"></p><input type="password" autocomplete="current-password" placeholder="Login password" style="width:100%;box-sizing:border-box;height:44px;padding:0 12px;font:600 15px Inter,system-ui,sans-serif;border:2px solid #cbd5e1;border-radius:10px;outline:none;background:#f8fafc;color:#17324d"><div style="display:flex;gap:8px;margin-top:14px"><button type="button" data-x="cancel" style="flex:1;padding:11px;border:1px solid #cbd5e1;border-radius:8px;background:#fff;color:#334155;font:700 14px Inter,system-ui,sans-serif;cursor:pointer">Cancel</button><button type="button" data-x="ok" style="flex:1;padding:11px;border:0;border-radius:8px;background:#a71932;color:#fff;font:700 14px Inter,system-ui,sans-serif;cursor:pointer">Verify & Reset</button></div>';card.querySelector('p').textContent=title;ov.appendChild(card);document.body.appendChild(ov);const inp=card.querySelector('input');inp.focus();let done=false;const fin=v=>{if(done)return;done=true;ov.remove();resolve(v)};card.querySelector('[data-x="ok"]').onclick=()=>fin(inp.value||null);card.querySelector('[data-x="cancel"]').onclick=()=>fin(null);ov.addEventListener('mousedown',e=>{if(e.target===ov)fin(null)});inp.addEventListener('keydown',e=>{if(e.key==='Enter')fin(inp.value||null);if(e.key==='Escape')fin(null)});});}
+window.aqResetOwnerPin=async()=>{
+ if(!currentUser){alert('PIN reset ke liye pehle apne Owner account se sign in hona zaroori hai. Sign in karke dobara Forgot PIN try karein.');return;}
+ if(currentUser.uid!==OWNER_UID){alert('PIN reset sirf Main Owner account se ho sakta hai. Is waqt aap kisi aur account se sign in hain — pehle Owner account se sign in karein.');return;}
+ const pw=await aqPasswordModal('PIN bhool gaye hain? Reset ke liye apne login account ka password likhein ('+(currentUser.email||'')+'). Password durust hote hi purana PIN clear ho jayega.');
+ if(!pw)return;
+ try{await reauthenticateWithCredential(currentUser,EmailAuthProvider.credential(currentUser.email,pw));}
+ catch(e){alert('Password verify nahi ho saka: '+((e.code==='auth/wrong-password'||e.code==='auth/invalid-credential')?'password ghalat hai.':(e.code||e.message)));return;}
+ try{
+  const data=window.AQ_EXPORT_LOCAL_DATA();data.security=data.security||{};
+  data.security.pastEditPinHash='';data.security.pastEditPinSalt='';data.security.pinFails=0;data.security.pinLockUntil=0;data.security.pinLen=0;
+  await window.AQ_REPLACE_LOCAL_DATA(data);
+  try{window.AQ_CLOUD_SYNC_LOCAL&&window.AQ_CLOUD_SYNC_LOCAL();}catch(_){}
+  alert('Owner PIN clear ho gaya. Ab is PIN wale box ko band karein (bahir click ya Esc), phir dobara logo par 7 clicks karein — Settings ab bina PIN ke khul jayegi, wahan naya PIN set kar lein.');
+ }catch(e){alert('PIN clear nahi ho saka: '+(e.message||e));}
+};
+window.forgotPastEditPin=()=>{window.aqResetOwnerPin();};
 window.aqFirebaseLogout=()=>signOut(auth);
 window.aqFirebaseUpload=async()=>{
  if(!currentUser||profile?.status!=='approved')return say('Owner approval required.');
