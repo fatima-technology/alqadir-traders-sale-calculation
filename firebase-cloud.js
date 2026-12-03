@@ -184,6 +184,11 @@ async function startSharedCloudListener(){
     liveSyncEnabled=true;boot.done();pushLocalToCloud('Offline changes cloud par sync ho gayi.');return;
    }
    try{if(JSON.stringify(window.AQ_EXPORT_LOCAL_DATA())===JSON.stringify(payload.data)){liveSyncEnabled=true;say('Shared cloud data connected · sab kuch up to date.',true);boot.done();return;}}catch(_){}
+   let __localSnap=null;try{__localSnap=window.AQ_EXPORT_LOCAL_DATA();}catch(_){}
+   if(__localSnap&&aqHasLocalOnlyRows(__localSnap,payload.data)){
+    try{localStorage.setItem('aq_cloud_copy_before_merge',JSON.stringify({savedAt:new Date().toISOString(),payload:payload.data}));}catch(_){}
+    liveSyncEnabled=true;setDirty(true);boot.done();pushLocalToCloud('Is device par cloud se naya data mila — pehle isay cloud par safe kar diya gaya hai.').catch(e=>say('Cloud sync failed: '+(e.code||e.message)));return;
+   }
    applyingCloud=true;
    try{await window.AQ_REPLACE_LOCAL_DATA(payload.data);liveSyncEnabled=true;say('Shared cloud data connected · latest data loaded.',true);}
    finally{applyingCloud=false;boot.done();}
@@ -224,6 +229,24 @@ window.aqStartLiveSync=async()=>{
 };
 let localVer=0;
 const isDirty=()=>{try{return localStorage.getItem('aq_dirty')==='1';}catch(_){return false;}};
+/* Data-loss guard: does this device hold rows the cloud copy does not have? */
+function aqHasLocalOnlyRows(local,cloud){
+ try{
+  if(!local||!cloud)return false;
+  for(const k of Object.keys(local)){
+   const la=local[k],ca=cloud[k];
+   if(Array.isArray(la)&&Array.isArray(ca)){
+    const ids=new Set();ca.forEach(x=>{if(x&&x.id)ids.add(x.id);});
+    const dates=new Set();ca.forEach(x=>{if(x&&x.date)dates.add(x.date);});
+    for(const x of la){if(!x)continue;if(x.id&&!ids.has(x.id))return true;if(!x.id&&x.date&&ca.length&&!dates.has(x.date)&&k==='closings')return true;}
+    if(la.length>ca.length+2)return true;
+   }
+  }
+  const ld=local.dailyInputs||{},cd=cloud.dailyInputs||{};
+  for(const d of Object.keys(ld)){if(!(d in cd))return true;}
+ }catch(_){}
+ return false;
+}
 const setDirty=v=>{try{v?localStorage.setItem('aq_dirty','1'):localStorage.removeItem('aq_dirty');}catch(_){}pill();};
 /* small status pill: always shows whether device changes are safely synced */
 function pill(flash){
@@ -239,7 +262,7 @@ function pill(flash){
 /* safety backups: before cloud data ever replaces local data, keep the device copy (last 2) */
 function safetyBackup(reason){
  try{const data=window.AQ_EXPORT_LOCAL_DATA();let l=JSON.parse(localStorage.getItem('aq_safety_backups')||'[]');
-  l.unshift({t:new Date().toISOString(),reason,data});while(l.length>2)l.pop();
+  l.unshift({t:new Date().toISOString(),reason,data});while(l.length>5)l.pop();
   try{localStorage.setItem('aq_safety_backups',JSON.stringify(l));}catch(q){l.pop();localStorage.setItem('aq_safety_backups',JSON.stringify(l));}
  }catch(e){console.warn('safety backup skipped',e&&e.name);}
  window.aqListSafety&&window.aqListSafety();
