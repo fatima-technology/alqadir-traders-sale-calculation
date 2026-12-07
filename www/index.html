@@ -696,7 +696,7 @@ tr:hover td{background:#fff8f8}
  #aqMobileMenuButton{display:inline-flex!important;align-items:center;justify-content:center;width:38px;height:38px;flex:0 0 38px;border:1px solid #ffffff55;border-radius:10px;background:#ffffff18;color:#fff;font-size:20px;line-height:1;cursor:pointer}
  header{display:flex!important;flex-wrap:wrap!important;align-items:center!important;gap:8px!important;padding:8px 10px!important}
  /* Android safe-area spacing: prevent status bar from covering app header */
- header{padding-top:calc(8px + env(safe-area-inset-top,0px))!important}
+ header{padding-top:calc(6px + max(env(safe-area-inset-top,0px),28px))!important}
  header .brand{flex:1 1 auto!important;min-width:0!important;gap:7px!important}
  header .brand h1{font-size:clamp(12px,3.6vw,14px)!important;line-height:1.15!important}
  header .brand p{font-size:9px!important;line-height:1.25!important}
@@ -705,7 +705,7 @@ tr:hover td{background:#fff8f8}
  header .header-right label{font-size:10px!important;white-space:nowrap!important}
  header .header-right input{flex:1 1 auto!important;min-width:0!important;width:0!important;padding:7px 8px!important;font-size:13px!important}
  .app{display:block!important;min-height:0!important;grid-template-columns:1fr!important}
- aside.menu-rail{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:7px!important;position:fixed!important;left:0!important;top:0!important;bottom:0!important;width:min(80vw,285px)!important;height:100dvh!important;min-height:0!important;padding:10px!important;padding-top:calc(10px + env(safe-area-inset-top,0px))!important;overflow-x:hidden!important;overflow-y:auto!important;background:#fff!important;border:0!important;border-right:1px solid #e6eaf0!important;box-shadow:14px 0 36px #14223430!important;z-index:10020!important;transform:translateX(-110%)!important;transition:transform .24s ease!important;overscroll-behavior:contain!important
+ aside.menu-rail{display:flex!important;flex-direction:column!important;align-items:stretch!important;gap:7px!important;position:fixed!important;left:0!important;top:0!important;bottom:0!important;width:min(80vw,285px)!important;height:100dvh!important;min-height:0!important;padding:10px!important;padding-top:calc(8px + max(env(safe-area-inset-top,0px),28px))!important;overflow-x:hidden!important;overflow-y:auto!important;background:#fff!important;border:0!important;border-right:1px solid #e6eaf0!important;box-shadow:14px 0 36px #14223430!important;z-index:10020!important;transform:translateX(-110%)!important;transition:transform .24s ease!important;overscroll-behavior:contain!important
  }
  body.aq-mobile-menu-open aside.menu-rail{transform:translateX(0)!important}
  #aqMobileDrawerTop{display:flex!important;align-items:center;justify-content:space-between;gap:10px;padding:3px 4px 9px;margin-bottom:3px;border-bottom:1px solid #e9edf2;color:#9f152c;font-weight:800;font-size:14px}
@@ -870,7 +870,7 @@ tr:hover td{background:#fff8f8}
  <button class="nav" data-page="stkBalance"><span>▦</span>Stock Balance</button>
  <button class="nav" data-page="stkOpening"><span>▣</span>Opening Stock</button>
  <button class="nav" data-page="stkPurchase"><span>＋</span>Purchase Stock</button>
- <button class="nav" data-page="stkPallets"><span>⇄</span>Pallets &amp; Empty</button>
+ <button class="nav" data-page="stkPallets"><span>⇄</span>Pallets, Empty &amp; Shell</button>
  </div></div>
  <div class="menu-group"><button class="menu-toggle" type="button" aria-expanded="false"><span>▤</span> Reports <i>⌄</i></button><div class="menu-options"><button class="nav report-nav" data-page="rptDaily"><span>▤</span>Daily Sale Report</button><button class="nav report-nav" data-page="rptStock"><span>▤</span>Stock Report</button><button class="nav report-nav" data-page="rptCredit"><span>▤</span>Market Credit &amp; Recovery</button><button class="nav report-nav" data-page="rptLoan"><span>▤</span>Loan Cash Report</button><button class="nav report-nav" data-page="rptMonthly"><span>▤</span>Monthly Report</button></div></div>
  <div class="menu-group"><button class="menu-toggle" type="button" aria-expanded="false"><span>⚙</span> Masters & Settings <i>⌄</i></button><div class="menu-options">
@@ -1196,16 +1196,16 @@ tr:hover td{background:#fff8f8}
  <h4 style="margin:16px 0 6px">Saved Purchase Invoices</h4><div class="table-wrap"><table><thead><tr><th>Date</th><th>Invoice</th><th>Supplier</th><th>Items</th><th class="num">Total Qty</th><th class="num">Pallets</th><th>Action</th></tr></thead><tbody id="stkPuRows"></tbody></table></div></div>
 </section>
 <section class="page" id="stkPallets">
- <div class="page-head"><div><h2>Pallets &amp; Empty</h2><p class="sub">Pallets and Empty ledger with Return to Company.</p></div></div>
- <div class="panel"><h3>Pallets &amp; Empty — Return to Company</h3><div class="cards" id="stkPalCards"></div><div class="form-grid" style="margin-top:12px">
+ <div class="page-head"><div><h2>Pallets, Empty &amp; Shell</h2><p class="sub">Pallets, Empty and Shell ledger with Return to Company.</p></div></div>
+ <div class="panel"><h3>Pallets, Empty &amp; Shell — Return to Company</h3><div class="cards" id="stkPalCards"></div><div class="form-grid" style="margin-top:12px">
   <div class="field"><label>Date</label><input type="date" id="stkPlDate"></div>
-  <div class="field"><label>Item</label><select id="stkPlItem"><option value="Pallets">Pallets</option><option value="Empty">Empty</option></select></div>
+  <div class="field"><label>Item</label><select id="stkPlItem"><option value="Pallets">Pallets</option><option value="Empty">Empty</option><option value="Shell">Shell</option></select></div>
   <div class="field"><label>Entry Type</label><select id="stkPlType"><option value="return">Return to Company</option><option value="opening">Opening</option><option value="received">Received</option></select></div>
   <div class="field"><label>Quantity</label><input id="stkPlQty" type="number" min="0" step="any" placeholder="0"></div>
   <div class="field"><label>Description (optional)</label><input id="stkPlDesc" placeholder="e.g. Coke 1.5L empties, truck no."></div>
  </div><div class="actions"><button class="btn" onclick="stkSavePL()">Save Entry</button></div>
  <h4 style="margin:16px 0 6px">Empty Balance by Description</h4><div class="table-wrap"><table><thead><tr><th>Description</th><th class="num">Opening</th><th class="num">Received (Purchase)</th><th class="num">Sold (Vehicle Settlement)</th><th class="num">Returned to Company</th><th class="num">Balance</th></tr></thead><tbody id="stkEmptyRows"></tbody></table></div>
- <h4 style="margin:16px 0 6px">Pallet / Empty Entries</h4><div class="table-wrap"><table><thead><tr><th>Date</th><th>Item</th><th>Type</th><th class="num">Quantity</th><th>Description</th><th>Action</th></tr></thead><tbody id="stkPlRows"></tbody></table></div></div>
+ <h4 style="margin:16px 0 6px">Pallet / Empty / Shell Entries</h4><div class="table-wrap"><table><thead><tr><th>Date</th><th>Item</th><th>Type</th><th class="num">Quantity</th><th>Description</th><th>Action</th></tr></thead><tbody id="stkPlRows"></tbody></table></div></div>
 </section>
 
 <section class="page" id="rptDaily">
@@ -1947,7 +1947,8 @@ const tbl=list=>aqRptTable(['#','Product','Unit','Loaded','Returned','Net (Sold)
  }
  const balRows=stkBalances(to);const balTbl=balRows.length?`<h2>Current Stock \u2014 Mojooda Stock (As on ${safe(to)})</h2>`+aqRptTable(['#','Product','Unit','Opening','Purchased','Sold (Net)','Current Stock','Pallets in Stock'],balRows.map((b,i)=>{const cur=b.opening+b.purchased-b.sold;return `<tr><td>${i+1}</td><td class="nm">${safe(b.product)}</td><td>${safe(b.unit)}</td><td class="num">${q(b.opening)}</td><td class="num">${q(b.purchased)}</td><td class="num">${q(b.sold)}</td><td class="num bal">${q(cur)}</td><td>${safe(stkPalText(cur,(db.palletSizes||{})[b.product]))}</td></tr>`}).join(''),3):'';
  const pFin=(()=>{const prev=new Date(from+'T00:00:00');prev.setDate(prev.getDate()-1);const pd=prev.toISOString().slice(0,10),a=stkPalSum('Pallets',pd),b=stkPalSum('Pallets',to),rc=b.received-a.received,rt=b.returned-a.returned,opn=a.balance;if(!(opn||rc||rt||b.balance))return '';return `<h3 class="sec">Pallets \u2014 Final Balance (Stock Management \u2192 Pallets &amp; Empty)</h3>`+aqRptTable(['Opening Balance','Received (Purchase)','Returned to Company','Closing Balance'],`<tr><td class="num">${q(opn)}</td><td class="num">${q(rc)}</td><td class="num">${q(rt)}</td><td class="num bal">${q(b.balance)}</td></tr>`,0)})();
- body=balTbl+pFin+body;
+ const sFin=(()=>{const prev=new Date(from+'T00:00:00');prev.setDate(prev.getDate()-1);const pd=prev.toISOString().slice(0,10),a=stkPalSum('Shell',pd),b=stkPalSum('Shell',to),rc=b.received-a.received,rt=b.returned-a.returned,opn=a.balance;if(!(opn||rc||rt||b.balance))return '';return `<h3 class="sec">Shell \u2014 Final Balance (Stock Management \u2192 Pallets, Empty &amp; Shell)</h3>`+aqRptTable(['Opening Balance','Received','Returned to Company','Closing Balance'],`<tr><td class="num">${q(opn)}</td><td class="num">${q(rc)}</td><td class="num">${q(rt)}</td><td class="num bal">${q(b.balance)}</td></tr>`,0)})();
+ body=balTbl+pFin+sFin+body;
  const warns=[];if((db.stockTx||[]).some(x=>x.date>=from&&x.date<=to))warns.push('Legacy stock entries exist in this period and are not included in this report.');
  return aqRptShell('Stock Report',from,to,body,'Net (Sold) is taken from the Vehicle Settlement product details. Products marked as not counted in total are excluded.',warns);
 }
@@ -2026,8 +2027,8 @@ function renderStockPage(){if(!document.getElementById('stkBalRows'))return;stkE
  const dq=stkDraft.reduce((a,l)=>a+l.qty,0),dp=stkDraft.reduce((a,l)=>a+stkPal(l.qty,l.size).full,0),dl=stkDraft.reduce((a,l)=>a+(stkPal(l.qty,l.size).size?stkPal(l.qty,l.size).loose:0),0);
  document.getElementById('stkDraftTotals').innerHTML=[['Items',stkDraft.length],['Total Quantity',stkQ(dq)],['Total Pallets formed',dp+(dl?' + '+stkQ(dl)+' loose':'')]].map(x=>`<div class="metric"><div class="k">${x[0]}</div><div class="v">${x[1]}</div></div>`).join('');
  document.getElementById('stkPuRows').innerHTML=[...db.stockPurchases].sort((a,b)=>(b.date||'').localeCompare(a.date||'')).map(r=>`<tr><td>${esc(r.date)}</td><td>${esc(r.invoiceNo||'—')}</td><td>${esc(r.supplier||'—')}</td><td>${(r.lines||[]).map(l=>esc(l.product)+' × '+stkQ(l.qty)).join('<br>')}</td><td class="num">${stkQ((r.lines||[]).reduce((a,l)=>a+(Number(l.qty)||0),0))}</td><td class="num">${(r.lines||[]).reduce((a,l)=>a+(Number(l.pallets)||0),0)}</td><td><button class="btn small secondary" onclick="stkDelPurchase('${r.id}')">Delete</button></td></tr>`).join('')||'<tr><td colspan="7" class="empty">No purchase invoices saved.</td></tr>';
- const palOn=asOn,P=stkPalSum('Pallets',palOn),E=stkPalSum('Empty',palOn);
- document.getElementById('stkPalCards').innerHTML=[['Pallets in hand',stkQ(P.balance)],['Pallets returned to Company',stkQ(P.returned)],['Empty in hand',stkQ(E.balance)],['Empty sold (Vehicle Settlement)',stkQ(E.sold)],['Empty returned to Company',stkQ(E.returned)]].map(x=>`<div class="metric"><div class="k">${x[0]}</div><div class="v">${x[1]}</div></div>`).join('');
+ const palOn=asOn,P=stkPalSum('Pallets',palOn),E=stkPalSum('Empty',palOn),S=stkPalSum('Shell',palOn);
+ document.getElementById('stkPalCards').innerHTML=[['Pallets in hand',stkQ(P.balance)],['Pallets returned to Company',stkQ(P.returned)],['Empty in hand',stkQ(E.balance)],['Empty sold (Vehicle Settlement)',stkQ(E.sold)],['Empty returned to Company',stkQ(E.returned)],['Shell in hand',stkQ(S.balance)],['Shell returned to Company',stkQ(S.returned)]].map(x=>`<div class="metric"><div class="k">${x[0]}</div><div class="v">${x[1]}</div></div>`).join('');
  const em={};db.palletLedger.filter(x=>x.item==='Empty'&&x.date<=palOn).forEach(x=>{const k=(x.desc||'General').trim()||'General';const r=em[k]=em[k]||{o:0,r:0,t:0,s:0};const q=Number(x.qty)||0;if(x.type==='opening')r.o+=q;else if(x.type==='received')r.r+=q;else r.t+=q});stkSettleEmpty(palOn).forEach(e=>{const r=em['Vehicle Settlement']=em['Vehicle Settlement']||{o:0,r:0,t:0,s:0};if(e.type==='received')r.r+=e.qty;else r.s+=e.qty});
  document.getElementById('stkEmptyRows').innerHTML=Object.entries(em).map(([k,r])=>`<tr><td>${esc(k)}</td><td class="num">${stkQ(r.o)}</td><td class="num">${stkQ(r.r)}</td><td class="num">${stkQ(r.s)}</td><td class="num">${stkQ(r.t)}</td><td class="num"><b>${stkQ(r.o+r.r-r.s-r.t)}</b></td></tr>`).join('')||'<tr><td colspan="6" class="empty">No Empty entries.</td></tr>';
  const typeName={opening:'Opening',received:'Received','return':'Return to Company',sold:'Sold'};
