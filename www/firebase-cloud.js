@@ -12,7 +12,7 @@ import { firebaseConfig } from "./firebase-config.js";
 
 const OWNER_UID="wC4l6PFQA8csi1DZTwsQEMuwOAk1";
 const $=id=>document.getElementById(id);
-let auth,dbCloud,currentUser=null,profile=null,firebaseReady=false,liveUnsub=null,cloudWriteTimer=null,applyingCloud=false,liveSyncEnabled=false,liveAlive=false,liveLastRestart=0,lastOffWarn=0;
+let auth,dbCloud,currentUser=null,profile=null,firebaseReady=false,liveUnsub=null,cloudWriteTimer=null,applyingCloud=false,liveSyncEnabled=false,liveAlive=false,liveLastRestart=0,lastOffWarn=0,lastCloudHash='';
 const COMPANY_DATA_REF=()=>doc(dbCloud,'companies','al-qadir-traders','agency','main');
 const CLOUD_MAX_BYTES=850000;
 const statusEl=()=> $("aqCloudStatus");
@@ -168,6 +168,39 @@ try{
   pill();
  });
 }catch(e){console.error(e);boot.done();setGate(true);authMessage('Firebase setup error: '+e.message);say('Firebase error: '+e.message);}
+/* Stable content hash: keys ki tartib badalne se hash nahi badalta, is liye
+   Firestore se wapas aya data bhi waisa hi pehchana jata hai jaisa bheja tha. */
+function aqStableStringify(v){
+ if(v===null||typeof v!=='object')return JSON.stringify(v);
+ if(Array.isArray(v))return '['+v.map(aqStableStringify).join(',')+']';
+ return '{'+Object.keys(v).sort().map(k=>JSON.stringify(k)+':'+aqStableStringify(v[k])).join(',')+'}';
+}
+function aqDataHash(d){
+ const s=aqStableStringify(d||{});let h=5381;
+ for(let i=0;i<s.length;i++)h=((h<<5)+h+s.charCodeAt(i))>>>0;
+ return 'h'+h.toString(36)+':'+s.length;
+}
+/* Union merge: dono taraf ki tamam rows rehti hain, kuch delete nahi hota.
+   Aik hi id (ya closings mein date) par is device ki copy ko tarjeeh milti hai —
+   yehi usool data-loss guard ka bhi hai. */
+function aqMergeCloudData(local,cloud){
+ const out={},keys=new Set([...Object.keys(cloud||{}),...Object.keys(local||{})]);
+ for(const k of keys){
+  const lv=local?local[k]:undefined,cv=cloud?cloud[k]:undefined;
+  if(Array.isArray(lv)&&Array.isArray(cv)){
+   const keyOf=x=>{if(!x||typeof x!=='object')return 'v:'+aqStableStringify(x);if(x.id)return 'id:'+x.id;if(x.date)return 'date:'+x.date;return 'row:'+aqStableStringify(x);};
+   const pos=new Map(),rows=[];
+   for(const x of cv){const key=keyOf(x);if(!pos.has(key)){pos.set(key,rows.length);rows.push(x);}}
+   for(const x of lv){const key=keyOf(x);if(pos.has(key))rows[pos.get(key)]=x;else{pos.set(key,rows.length);rows.push(x);}}
+   out[k]=rows;
+  }else if(lv&&cv&&typeof lv==='object'&&typeof cv==='object'){
+   out[k]={...cv,...lv};
+  }else{
+   out[k]=lv!==undefined?lv:cv;
+  }
+ }
+ return out;
+}
 async function startSharedCloudListener(){
  if(!currentUser||profile?.status!=='approved'||liveUnsub)return;
  try{
@@ -179,19 +212,39 @@ async function startSharedCloudListener(){
    const payload=snap.data();
    if(!payload||!payload.data||typeof payload.data!=='object'){boot.done();return;}
    if(payload.ownerUid!==OWNER_UID){say('Cloud data owner verification failed.');boot.done();return;}
-   if(isDirty()){
-    // Work was done on this device while offline: keep it, safe-copy the cloud version, then upload local changes.
-    try{localStorage.setItem('aq_cloud_copy_before_merge',JSON.stringify({savedAt:new Date().toISOString(),payload:payload.data}));}catch(_){}
-    liveSyncEnabled=true;boot.done();pushLocalToCloud('Offline changes cloud par sync ho gayi.');return;
+   const cloudData=payload.data,cloudHash=aqDataHash(cloudData);
+   /* Jo halat pehle hi is device par hai, usi ka snapshot dobara aye to kuch mat karo:
+      na apply, na push, na toast. Yehi check dono devices ke loop ko rokta hai. */
+   if(cloudHash===lastCloudHash){boot.done();return;}
+   let localSnap=null;try{localSnap=window.AQ_EXPORT_LOCAL_DATA();}catch(_){}
+   if(localSnap&&aqDataHash(localSnap)===cloudHash){
+    lastCloudHash=cloudHash;
+    if(!liveSyncEnabled){liveSyncEnabled=true;say('Shared cloud data connected · sab kuch up to date.',true);}
+    boot.done();return;
    }
-   try{if(JSON.stringify(window.AQ_EXPORT_LOCAL_DATA())===JSON.stringify(payload.data)){liveSyncEnabled=true;say('Shared cloud data connected · sab kuch up to date.',true);boot.done();return;}}catch(_){}
-   let __localSnap=null;try{__localSnap=window.AQ_EXPORT_LOCAL_DATA();}catch(_){}
-   if(__localSnap&&aqHasLocalOnlyRows(__localSnap,payload.data)){
-    try{localStorage.setItem('aq_cloud_copy_before_merge',JSON.stringify({savedAt:new Date().toISOString(),payload:payload.data}));}catch(_){}
-    liveSyncEnabled=true;setDirty(true);boot.done();pushLocalToCloud('Is device par cloud se naya data mila — pehle isay cloud par safe kar diya gaya hai.').catch(e=>say('Cloud sync failed: '+(e.code||e.message)));return;
+   if(isDirty()||(localSnap&&aqHasLocalOnlyRows(localSnap,cloudData))){
+    /* Is device par aisi rows hain jo cloud mein nahi: cloud ki copy pehle safe rakho,
+       phir dono taraf ka union bana kar aik hi dafa cloud par bhejo. Koi row delete
+       nahi hoti, aur agli snapshot par dono taraf halat barabar ho jati hai. */
+    const wasDirty=isDirty();
+    try{localStorage.setItem('aq_cloud_copy_before_merge',JSON.stringify({savedAt:new Date().toISOString(),payload:cloudData}));}catch(_){}
+    const merged=localSnap?aqMergeCloudData(localSnap,cloudData):cloudData;
+    lastCloudHash=aqDataHash(merged);
+    liveSyncEnabled=true;boot.done();
+    (async()=>{
+     if(localSnap&&aqDataHash(merged)!==aqDataHash(localSnap)){
+      applyingCloud=true;
+      try{await window.AQ_REPLACE_LOCAL_DATA(merged);}finally{applyingCloud=false;}
+     }
+     if(aqDataHash(merged)===cloudHash){setDirty(false);return;}
+     setDirty(true);
+     await pushLocalToCloud(wasDirty?'Offline changes cloud par sync ho gayi.':'Is device par cloud se naya data mila — pehle isay cloud par safe kar diya gaya hai.');
+    })().catch(e=>say('Cloud sync failed: '+(e.code||e.message)));
+    return;
    }
+   lastCloudHash=cloudHash;
    applyingCloud=true;
-   try{await window.AQ_REPLACE_LOCAL_DATA(payload.data);liveSyncEnabled=true;say('Shared cloud data connected · latest data loaded.',true);}
+   try{await window.AQ_REPLACE_LOCAL_DATA(cloudData);liveSyncEnabled=true;say('Shared cloud data connected · latest data loaded.',true);}
    finally{applyingCloud=false;boot.done();}
   },e=>{console.error(e);liveAlive=false;liveUnsub=null;say('Live cloud read failed: '+(e.code||e.message));boot.done();});
  }catch(e){say('Cloud listener failed: '+(e.code||e.message));}
@@ -300,6 +353,7 @@ async function pushLocalToCloud(okMsg){
  const data=window.AQ_EXPORT_LOCAL_DATA(),json=JSON.stringify(data),bytes=new TextEncoder().encode(json).length;
  if(bytes>CLOUD_MAX_BYTES){say('Live sync paused: data 850 KB limit se bara hai.');return;}
  await setDoc(COMPANY_DATA_REF(),{schemaVersion:1,companyId:'al-qadir-traders',ownerUid:OWNER_UID,data,updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString(),updatedBy:currentUser.uid});
+ lastCloudHash=aqDataHash(data);
  try{localStorage.setItem('aq_last_sync_at',new Date().toISOString())}catch(_){}
  if(ver===localVer){setDirty(false);pill(true);say(okMsg||'All changes synced to shared cloud.',true);}
  else{say('Naye changes aa gaye, dobara sync ho raha hai…');clearTimeout(cloudWriteTimer);cloudWriteTimer=setTimeout(()=>pushLocalToCloud().catch(e=>say('Cloud sync failed: '+(e.code||e.message))),800);}
