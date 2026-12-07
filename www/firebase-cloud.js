@@ -12,7 +12,7 @@ import { firebaseConfig } from "./firebase-config.js";
 
 const OWNER_UID="wC4l6PFQA8csi1DZTwsQEMuwOAk1";
 const $=id=>document.getElementById(id);
-let auth,dbCloud,currentUser=null,profile=null,firebaseReady=false,liveUnsub=null,cloudWriteTimer=null,applyingCloud=false,liveSyncEnabled=false;
+let auth,dbCloud,currentUser=null,profile=null,firebaseReady=false,liveUnsub=null,cloudWriteTimer=null,applyingCloud=false,liveSyncEnabled=false,liveAlive=false,liveLastRestart=0,lastOffWarn=0;
 const COMPANY_DATA_REF=()=>doc(dbCloud,'companies','al-qadir-traders','agency','main');
 const CLOUD_MAX_BYTES=850000;
 const statusEl=()=> $("aqCloudStatus");
@@ -164,7 +164,7 @@ try{
   ['aqCloudUpload','aqCloudRestore','aqCloudSignOut','aqCloudLiveStart'].forEach(id=>{const b=$(id);if(b)b.disabled=false;});
   if(user.uid!==OWNER_UID){if(navigator.onLine)boot.waitCloud();else boot.done();startSharedCloudListener();}
   say(user.uid===OWNER_UID?'Signed in as Main Owner. Full access.':'Approved user: '+(profile?.role||'User'),true);
-  if(user.uid===OWNER_UID){boot.done();if(navigator.onLine&&localStorage.getItem('aq_live_on')==='1')startSharedCloudListener();}
+  if(user.uid===OWNER_UID){boot.done();if(navigator.onLine)startSharedCloudListener();}
   pill();
  });
 }catch(e){console.error(e);boot.done();setGate(true);authMessage('Firebase setup error: '+e.message);say('Firebase error: '+e.message);}
@@ -173,6 +173,7 @@ async function startSharedCloudListener(){
  try{
   const ref=COMPANY_DATA_REF();
   liveUnsub=onSnapshot(ref,async snap=>{
+   liveAlive=true;
    if(snap.metadata&&snap.metadata.hasPendingWrites)return;
    if(!snap.exists()){say('Shared cloud data abhi Owner ne initialize nahi kiya.');boot.done();return;}
    const payload=snap.data();
@@ -184,12 +185,27 @@ async function startSharedCloudListener(){
     liveSyncEnabled=true;boot.done();pushLocalToCloud('Offline changes cloud par sync ho gayi.');return;
    }
    try{if(JSON.stringify(window.AQ_EXPORT_LOCAL_DATA())===JSON.stringify(payload.data)){liveSyncEnabled=true;say('Shared cloud data connected · sab kuch up to date.',true);boot.done();return;}}catch(_){}
+   let __localSnap=null;try{__localSnap=window.AQ_EXPORT_LOCAL_DATA();}catch(_){}
+   if(__localSnap&&aqHasLocalOnlyRows(__localSnap,payload.data)){
+    try{localStorage.setItem('aq_cloud_copy_before_merge',JSON.stringify({savedAt:new Date().toISOString(),payload:payload.data}));}catch(_){}
+    liveSyncEnabled=true;setDirty(true);boot.done();pushLocalToCloud('Is device par cloud se naya data mila — pehle isay cloud par safe kar diya gaya hai.').catch(e=>say('Cloud sync failed: '+(e.code||e.message)));return;
+   }
    applyingCloud=true;
    try{await window.AQ_REPLACE_LOCAL_DATA(payload.data);liveSyncEnabled=true;say('Shared cloud data connected · latest data loaded.',true);}
    finally{applyingCloud=false;boot.done();}
-  },e=>{console.error(e);say('Live cloud read failed: '+(e.code||e.message));boot.done();});
+  },e=>{console.error(e);liveAlive=false;liveUnsub=null;say('Live cloud read failed: '+(e.code||e.message));boot.done();});
  }catch(e){say('Cloud listener failed: '+(e.code||e.message));}
 }
+/* Live watchdog: listener ruk jaye to khud dobara lag jata hai — page reload ki zaroorat nahi. */
+setInterval(()=>{
+ if(!currentUser||profile?.status!=='approved'||!navigator.onLine)return;
+ if(liveUnsub&&liveAlive)return;
+ const now=Date.now();
+ if(now-liveLastRestart<60000)return;
+ liveLastRestart=now;
+ if(liveUnsub){try{liveUnsub();}catch(_){}liveUnsub=null;}
+ startSharedCloudListener();
+},30000);
 window.aqStartLiveSync=async()=>{
  if(!currentUser||currentUser.uid!==OWNER_UID||profile?.status!=='approved')return say('Shared cloud initialization sirf Main Owner kar sakta hai.');
  const b=$('aqCloudLiveStart');if(b)b.disabled=true;
@@ -224,6 +240,24 @@ window.aqStartLiveSync=async()=>{
 };
 let localVer=0;
 const isDirty=()=>{try{return localStorage.getItem('aq_dirty')==='1';}catch(_){return false;}};
+/* Data-loss guard: does this device hold rows the cloud copy does not have? */
+function aqHasLocalOnlyRows(local,cloud){
+ try{
+  if(!local||!cloud)return false;
+  for(const k of Object.keys(local)){
+   const la=local[k],ca=cloud[k];
+   if(Array.isArray(la)&&Array.isArray(ca)){
+    const ids=new Set();ca.forEach(x=>{if(x&&x.id)ids.add(x.id);});
+    const dates=new Set();ca.forEach(x=>{if(x&&x.date)dates.add(x.date);});
+    for(const x of la){if(!x)continue;if(x.id&&!ids.has(x.id))return true;if(!x.id&&x.date&&ca.length&&!dates.has(x.date)&&k==='closings')return true;}
+    if(la.length>ca.length+2)return true;
+   }
+  }
+  const ld=local.dailyInputs||{},cd=cloud.dailyInputs||{};
+  for(const d of Object.keys(ld)){if(!(d in cd))return true;}
+ }catch(_){}
+ return false;
+}
 const setDirty=v=>{try{v?localStorage.setItem('aq_dirty','1'):localStorage.removeItem('aq_dirty');}catch(_){}pill();};
 /* small status pill: always shows whether device changes are safely synced */
 function pill(flash){
@@ -239,7 +273,7 @@ function pill(flash){
 /* safety backups: before cloud data ever replaces local data, keep the device copy (last 2) */
 function safetyBackup(reason){
  try{const data=window.AQ_EXPORT_LOCAL_DATA();let l=JSON.parse(localStorage.getItem('aq_safety_backups')||'[]');
-  l.unshift({t:new Date().toISOString(),reason,data});while(l.length>2)l.pop();
+  l.unshift({t:new Date().toISOString(),reason,data});while(l.length>5)l.pop();
   try{localStorage.setItem('aq_safety_backups',JSON.stringify(l));}catch(q){l.pop();localStorage.setItem('aq_safety_backups',JSON.stringify(l));}
  }catch(e){console.warn('safety backup skipped',e&&e.name);}
  window.aqListSafety&&window.aqListSafety();
@@ -274,7 +308,13 @@ window.AQ_CLOUD_SYNC_LOCAL=()=>{
  if(applyingCloud)return;
  localVer++;setDirty(true);
  if(!navigator.onLine){say('Offline: changes is device par save hain, internet aate hi cloud par sync ho jayengi.');return;}
- if(!liveSyncEnabled||!currentUser||profile?.status!=='approved')return;
+ if(!liveSyncEnabled||!currentUser||profile?.status!=='approved'){
+  if(currentUser&&profile?.status==='approved'&&!liveSyncEnabled){
+   const now=Date.now();
+   if(now-lastOffWarn>5*60*1000){lastOffWarn=now;say('Live sync OFF hai \u2014 changes sirf is device par save ho rahe hain.');}
+  }
+  return;
+ }
  clearTimeout(cloudWriteTimer);
  cloudWriteTimer=setTimeout(async()=>{
   try{await pushLocalToCloud();}catch(e){console.error(e);say('Cloud sync failed: '+(e.code||e.message));}
@@ -284,7 +324,7 @@ window.addEventListener('online',()=>{
  if(!currentUser||profile?.status!=='approved')return;
  say('Internet wapas aa gaya.',true);
  if(isDirty()&&liveSyncEnabled){pushLocalToCloud('Offline changes cloud par sync ho gayi.').catch(e=>say('Cloud sync failed: '+(e.code||e.message)));}
- else if(!liveUnsub&&(currentUser.uid!==OWNER_UID?true:localStorage.getItem('aq_live_on')==='1'))startSharedCloudListener();
+ else if(!liveUnsub)startSharedCloudListener();
  pill();
 });
 window.addEventListener('offline',()=>{say('Offline mode: system chal raha hai, data is device par save ho raha hai.');pill();});
