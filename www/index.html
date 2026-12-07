@@ -1934,21 +1934,10 @@ function aqRptCard(label,val,type,isMoney){const f=isMoney===false?(Number(val)|
 function aqRptTable(heads,rows,numFrom){return `<div class="tw"><table><thead><tr>${heads.map((h,i)=>`<th${i>=numFrom?' class="num"':''}>${h}</th>`).join('')}</tr></thead><tbody>${rows}</tbody></table></div>`}
 function stockReportHtml(from,to){
  const safe=v=>esc(v==null?'':String(v)),q=v=>(Number(v)||0).toLocaleString('en-PK');
- const rows=(db.vehicleSettlements||[]).filter(r=>r.date>=from&&r.date<=to);
- const dates=[...new Set(rows.map(r=>r.date))].sort();
- const agg=list=>{const m={};list.forEach(r=>(r.products||[]).forEach(p=>{if(p.includeInTotal===false)return;const k=(p.product||'')+'|'+(p.unit||'');const o=m[k]=m[k]||{product:p.product||'—',unit:p.unit||'',loaded:0,returned:0,net:0};o.loaded+=Number(p.loaded)||0;o.returned+=Number(p.returned)||0;o.net+=Number(p.net??((Number(p.loaded)||0)-(Number(p.returned)||0)))||0}));return Object.values(m).sort((a,b)=>a.product.localeCompare(b.product))};
- const eTbl=list=>{const t={sq:0,sa:0,pq:0,pa:0};list.forEach(r=>{(r.notes?.emptySale||[]).forEach(x=>{t.sq+=Number(x.qty)||0;t.sa+=Number(x.amount)||0});(r.notes?.emptyPurchase||[]).forEach(x=>{t.pq+=Number(x.qty)||0;t.pa+=Number(x.amount)||0})});if(!(t.sq||t.sa||t.pq||t.pa))return '';return `<h3 class="sec">Empty Shell (Crate + Empty — combined total)</h3>`+aqRptTable(['Type','Quantity','Amount (PKR)'],`<tr><td class="nm">Empty Shell Sale (Cash In)</td><td class="num">${q(t.sq)}</td><td class="num">${q(t.sa)}</td></tr><tr><td class="nm">Empty Shell Purchase (Cash Out)</td><td class="num">${q(t.pq)}</td><td class="num">${q(t.pa)}</td></tr><tr class="total"><td>Net (Sale − Purchase)</td><td class="num">${q(t.sq-t.pq)}</td><td class="num">${q(t.sa-t.pa)}</td></tr>`,1)};
-const tbl=list=>aqRptTable(['#','Product','Unit','Loaded','Returned','Net (Sold)'],list.map((p,i)=>`<tr><td>${i+1}</td><td class="nm">${safe(p.product)}</td><td>${safe(p.unit)}</td><td class="num">${q(p.loaded)}</td><td class="num">${q(p.returned)}</td><td class="num bal">${q(p.net)}</td></tr>`).join('')||'<tr><td colspan="6" class="empty">No products.</td></tr>',3);
- let body='';
- if(!dates.length)body='';
- else{
-  if(dates.length>1)body+=`<h2>Period Summary — All Dates</h2>${tbl(agg(rows))}${eTbl(rows)}`;
-  dates.forEach(d=>{const day=rows.filter(r=>r.date===d);body+=`<div class="dayh">${safe(new Date(d+'T00:00:00').toLocaleDateString('en-GB',{weekday:'long',day:'2-digit',month:'long',year:'numeric'}))}<span>${day.length} settlement${day.length===1?'':'s'}</span></div>${tbl(agg(day))}${eTbl(day)}`});
- }
  const balRows=stkBalances(to);const balTbl=balRows.length?`<h2>Current Stock \u2014 Mojooda Stock (As on ${safe(to)})</h2>`+aqRptTable(['#','Product','Unit','Opening','Purchased','Sold (Net)','Current Stock','Pallets in Stock'],balRows.map((b,i)=>{const cur=b.opening+b.purchased-b.sold;return `<tr><td>${i+1}</td><td class="nm">${safe(b.product)}</td><td>${safe(b.unit)}</td><td class="num">${q(b.opening)}</td><td class="num">${q(b.purchased)}</td><td class="num">${q(b.sold)}</td><td class="num bal">${q(cur)}</td><td>${safe(stkPalText(cur,(db.palletSizes||{})[b.product]))}</td></tr>`}).join(''),3):'';
  const ep=stkPalSum('Empty',to),sp2=stkPalSum('Shell',to),pp=stkPalSum('Pallets',to);
  const sumTbl=(ep.balance||sp2.balance||pp.balance)?aqRptTable(['Item','Qty'],`<tr><td class="nm">Empty</td><td class="num">${q(ep.balance)}</td></tr><tr><td class="nm">Shell</td><td class="num">${q(sp2.balance)}</td></tr><tr><td class="nm">Pallets</td><td class="num">${q(pp.balance)}</td></tr>`,1):'';
- body=balTbl+sumTbl+body;
+ const body=balTbl+sumTbl;
  const warns=[];if((db.stockTx||[]).some(x=>x.date>=from&&x.date<=to))warns.push('Legacy stock entries exist in this period and are not included in this report.');
  return aqRptShell('Stock Report',from,to,body,'',warns);
 }
