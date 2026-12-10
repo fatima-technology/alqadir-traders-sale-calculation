@@ -142,7 +142,7 @@ try{
  addOwnerPanel();
  onAuthStateChanged(auth,async user=>{
   currentUser=user||null;profile=null;
-  if(!user){boot.done();setGate(true);hideNotice();$('aqOwnerOpen').style.display='none';return;}
+  if(!user){boot.done();setGate(true);hideNotice();$('aqOwnerOpen').style.display='none';renderSyncBanner();pill();return;}
   boot.show(2,loginFlow);loginFlow=false;setGate(false);
   if(user.uid===OWNER_UID){
    try{
@@ -166,7 +166,7 @@ try{
   if(user.uid!==OWNER_UID){if(navigator.onLine)boot.waitCloud();else boot.done();startSharedCloudListener();}
   say(user.uid===OWNER_UID?'Signed in as Main Owner. Full access.':'Approved user: '+(profile?.role||'User'),true);
   if(user.uid===OWNER_UID){boot.done();if(navigator.onLine)startSharedCloudListener();}
-  pill();
+  renderSyncBanner();pill();
  });
 }catch(e){console.error(e);boot.done();setGate(true);authMessage('Firebase setup error: '+e.message);say('Firebase error: '+e.message);}
 /* Stable content hash: keys ki tartib badalne se hash nahi badalta, is liye
@@ -290,6 +290,10 @@ async function startSharedCloudListener(){
   const ref=COMPANY_DATA_REF();
   liveUnsub=onSnapshot(ref,async snap=>{
    liveAlive=true;
+   /* Restore hold: restored local copy authoritative hai. Cloud snapshot
+      ko merge/apply/push bilkul nahi karna — warna bigdi hui cloud copy
+      restore ke foran baad is device par wapas ghus jati hai. */
+   if(aqRestoreHoldActive()){showRestoreHoldBanner();boot.done();return;}
    if(snap.metadata&&snap.metadata.hasPendingWrites)return;
    if(!snap.exists()){say('Shared cloud data abhi Owner ne initialize nahi kiya.');boot.done();return;}
    const payload=snap.data();
@@ -315,6 +319,7 @@ async function startSharedCloudListener(){
    const mergedHash=aqDataHash(merged);
    liveSyncEnabled=true;
    lastCloudHash=mergedHash;
+   if(aqRestoreHoldActive()){showRestoreHoldBanner();boot.done();return;}
    try{
     if(aqDataHash(localData)!==mergedHash){
      try{localStorage.setItem('aq_cloud_copy_before_merge',JSON.stringify({savedAt:new Date().toISOString(),payload:cloudData}));}catch(_){}
@@ -325,6 +330,7 @@ async function startSharedCloudListener(){
     boot.done();return;
    }
    boot.done();
+   if(aqRestoreHoldActive()){showRestoreHoldBanner();return;}
    if(mergedHash===cloudHash){
     setDirty(false);
     say('Shared cloud data connected · latest data loaded.',true);
@@ -348,6 +354,7 @@ setInterval(()=>{
 },30000);
 window.aqStartLiveSync=async()=>{
  if(!currentUser||currentUser.uid!==OWNER_UID||profile?.status!=='approved')return say('Shared cloud initialization sirf Main Owner kar sakta hai.');
+ if(aqRestoreHoldActive()){showRestoreHoldBanner();return say('Backup restore hold laga hua hai — sync roka hua hai. Cloud ko is device ke data se replace karne ke liye Cloud Repair chalao, ya upar banner se merge resume karo.');}
  const b=$('aqCloudLiveStart');if(b)b.disabled=true;
  try{
   await window.AQ_LOCAL_SAVE_READY;
@@ -382,22 +389,72 @@ let localVer=0;
 const isDirty=()=>{try{return localStorage.getItem('aq_dirty')==='1';}catch(_){return false;}};
 
 const setDirty=v=>{try{v?localStorage.setItem('aq_dirty','1'):localStorage.removeItem('aq_dirty');}catch(_){}pill();};
-/* small status pill: always shows whether device changes are safely synced */
-/* Sync ki halat kabhi chhupi nahi rehti: size limit ya koi bhi push fail
-   ho to screen ke upar laal banner khara rehta hai jab tak sync kamyab na
-   ho jaye. Sirf toast kafi nahi tha — wo miss ho jata tha aur devices
-   chup chaap alag ho jati theen. */
+/* Restore hold: backup restore ke baad local copy authoritative rehti hai.
+   Jab tak hold laga hai, snapshot merge/apply aur push dono ruke rehte hain
+   taake cloud ki purani/bigdi copy restored data par wapas na aa jaye.
+   Hold sirf Cloud Repair ki kamyabi, banner ke resume button, ya clearAll
+   (fresh start) se khatam hota hai — sign out/in se kabhi nahi. */
+const AQ_RESTORE_HOLD_KEY='aq_restore_hold';
+function aqRestoreHoldActive(){try{return localStorage.getItem(AQ_RESTORE_HOLD_KEY)==='1';}catch(_){return false;}}
+function aqSetRestoreHold(on){
+ try{
+  if(on){localStorage.setItem(AQ_RESTORE_HOLD_KEY,'1');localStorage.setItem('aq_dirty','1');}
+  else localStorage.removeItem(AQ_RESTORE_HOLD_KEY);
+ }catch(_){}
+ if(on&&cloudWriteTimer){clearTimeout(cloudWriteTimer);cloudWriteTimer=null;}
+ renderSyncBanner();pill();
+}
+function aqClearRestoreHold(){aqSetRestoreHold(false);}
+function showRestoreHoldBanner(){renderSyncBanner();pill();}
+window.AQ_RESTORE_HOLD_CHANGED=()=>{renderSyncBanner();pill();};
+/* Banner se merge resume: hold khatam, listener restart — Firestore mojooda
+   cloud snapshot dobara bhejta hai aur normal newest-wins merge chal jata
+   hai. lastCloudHash reset lazmi hai, warna purana hash match ho kar merge
+   no-op ban jata. */
+async function aqResumeSyncAfterRestore(){
+ if(!aqRestoreHoldActive())return;
+ aqClearRestoreHold();
+ lastCloudHash='';
+ say('Sync dobara shuru ho gaya hai — cloud data ke sath merge ho raha hai.',true);
+ if(!currentUser||profile?.status!=='approved'||!navigator.onLine){pill();return;}
+ if(liveUnsub){const unsub=liveUnsub;liveUnsub=null;liveAlive=false;try{unsub();}catch(_){}}
+ startSharedCloudListener();
+}
+window.aqResumeSyncAfterRestore=aqResumeSyncAfterRestore;
+/* Sync ki halat kabhi chhupi nahi rehti: restore hold, size limit ya koi
+   bhi push fail ho to screen ke upar banner khara rehta hai. Sirf toast
+   kafi nahi tha — wo miss ho jata tha aur devices chup chaap alag ho jati
+   theen. Hold wala banner amber hai aur us mein merge resume ka button
+   hai; sync error ho to wo bhi isi banner mein nazar ata hai. */
+function renderSyncBanner(){
+ let b=document.getElementById('aqSyncBanner');
+ const hold=aqRestoreHoldActive();
+ if(!hold&&!syncError){if(b)b.style.display='none';return;}
+ if(!b){b=document.createElement('div');b.id='aqSyncBanner';b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99998;color:#fff;font:700 13.5px Inter,system-ui,sans-serif;padding:10px 16px;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.3);line-height:1.45';document.body.appendChild(b);}
+ b.style.display='block';
+ if(hold){
+  b.style.background='#92400e';
+  b.textContent='';
+  const msg=document.createElement('span');
+  msg.textContent='⏸ Backup restore ho gaya hai — sync roka hua hai taake cloud ka purana data wapas na aye. Cloud ko is device ke data se replace karne ke liye Other Settings → Cloud Repair chalao.'+(syncError?' Sync error: '+syncError:'');
+  const btn=document.createElement('button');
+  btn.type='button';btn.id='aqRestoreHoldResume';btn.textContent='Sync dobara shuru karo (merge)';
+  btn.style.cssText='margin-left:12px;padding:6px 12px;border:1px solid rgba(255,255,255,.75);border-radius:999px;background:#fff;color:#92400e;font:800 12.5px Inter,system-ui,sans-serif;cursor:pointer;vertical-align:middle';
+  btn.onclick=()=>{aqResumeSyncAfterRestore();};
+  b.append(msg,btn);
+ }else{
+  b.style.background='#b42318';
+  b.textContent='⚠ '+syncError;
+ }
+}
 function showSyncBanner(msg){
  syncError=msg;
- let b=document.getElementById('aqSyncBanner');
- if(!b){b=document.createElement('div');b.id='aqSyncBanner';b.style.cssText='position:fixed;top:0;left:0;right:0;z-index:99998;background:#b42318;color:#fff;font:700 13.5px Inter,system-ui,sans-serif;padding:10px 16px;text-align:center;box-shadow:0 4px 16px rgba(0,0,0,.3);line-height:1.45';document.body.appendChild(b);}
- b.textContent='⚠ '+msg;b.style.display='block';
+ renderSyncBanner();
  pill();
 }
 function clearSyncBanner(){
- if(!syncError)return;
  syncError='';
- const b=document.getElementById('aqSyncBanner');if(b)b.style.display='none';
+ renderSyncBanner();
  pill();
 }
 /* status pill: signed-in halat mein hamesha nazar ata hai — aakhri sync ka
@@ -405,10 +462,12 @@ function clearSyncBanner(){
 function pill(flash){
  let p=document.getElementById('aqSyncPill');
  if(!p){p=document.createElement('div');p.id='aqSyncPill';p.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9500;padding:7px 14px;border-radius:20px;font:700 12px Inter,system-ui,sans-serif;color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.25);display:none;pointer-events:none';document.body.appendChild(p);}
- if(!currentUser){p.style.display='none';return;}
+ const hold=aqRestoreHoldActive();
+ if(!currentUser&&!hold){p.style.display='none';return;}
  const off=!navigator.onLine,d=isDirty();
  p.style.display='block';
- if(syncError){p.style.background='#b42318';p.textContent='⚠ Sync ruka hai — upar warning dekhein';}
+ if(hold){p.style.background='#92400e';p.textContent='⏸ Sync roka hua hai (restore)';}
+ else if(syncError){p.style.background='#b42318';p.textContent='⚠ Sync ruka hai — upar warning dekhein';}
  else if(off){p.style.background=d?'#c2410c':'#475569';p.textContent=d?'● Offline — changes is device par safe hain':'● Offline mode';}
  else if(d){p.style.background='#b45309';p.textContent='↻ Cloud sync ho raha hai…';}
  else{
@@ -417,6 +476,7 @@ function pill(flash){
   p.textContent='✓ Sync ho gaya'+(t?' · '+new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'');
  }
 }
+renderSyncBanner();pill();
 
 /* safety backups: before cloud data ever replaces local data, keep the device copy (last 2) */
 function safetyBackup(reason){
@@ -440,7 +500,7 @@ window.aqRestoreSafety=async i=>{
  let l=[];try{l=JSON.parse(localStorage.getItem('aq_safety_backups')||'[]');}catch(_){}
  const b=l[i];if(!b)return;
  if(!confirm('Ye device backup ('+new Date(b.t).toLocaleString('en-GB')+') wapas laga dein? Abhi ka data pehle safety backup mein chala jayega.'))return;
- await window.AQ_REPLACE_LOCAL_DATA(b.data);setDirty(true);window.AQ_CLOUD_SYNC_LOCAL&&window.AQ_CLOUD_SYNC_LOCAL();say('Device backup restore ho gaya.',true);
+ aqSetRestoreHold(true);await window.AQ_REPLACE_LOCAL_DATA(b.data);setDirty(true);window.AQ_CLOUD_SYNC_LOCAL&&window.AQ_CLOUD_SYNC_LOCAL();say('Device backup restore ho gaya — sync roka hua hai taake cloud ka purana data wapas na aye.',true);
 };
 
 /* Push = pehle cloud parho, newest-wins merge karo, phir merged likho.
@@ -448,6 +508,9 @@ window.aqRestoreSafety=async i=>{
    Read fail ho to andha overwrite bilkul nahi — banner lagta hai aur
    dirty flag on rehta hai taake sync khud dobara koshish kare. */
 async function pushLocalToCloud(okMsg){
+ /* Restore hold mein push bilkul nahi — dirty flag on rehta hai, aur
+    hold banner hi asal message hai (alag error banner nahi lagta). */
+ if(aqRestoreHoldActive()){setDirty(true);showRestoreHoldBanner();return false;}
  const ver=localVer;
  try{
   const local=aqStripLocalOnly(window.AQ_EXPORT_LOCAL_DATA());
@@ -458,6 +521,7 @@ async function pushLocalToCloud(okMsg){
    if(payload&&payload.ownerUid!==OWNER_UID)throw new Error('Cloud data owner verification failed.');
    if(payload&&payload.data&&typeof payload.data==='object'){cloudData=aqStripLocalOnly(payload.data);cloudHash=aqDataHash(cloudData);}
   }
+  if(aqRestoreHoldActive()){setDirty(true);showRestoreHoldBanner();return false;}
   const merged=cloudData?aqMergeCloudData(local,cloudData):local;
   const mergedHash=aqDataHash(merged);
   const bytes=new TextEncoder().encode(JSON.stringify(merged)).length;
@@ -466,7 +530,9 @@ async function pushLocalToCloud(okMsg){
    showSyncBanner('Sync ruka hai: data size limit se bara hai ('+Math.ceil(bytes/1024)+' KB / 850 KB). Changes is device par mehfooz hain lekin cloud par nahi ja rahe.');
    return false;
   }
+  if(aqRestoreHoldActive()){setDirty(true);showRestoreHoldBanner();return false;}
   if(mergedHash!==aqDataHash(local))await aqApplyCloudData(merged);
+  if(aqRestoreHoldActive()){setDirty(true);showRestoreHoldBanner();return false;}
   if(cloudData&&mergedHash===cloudHash){
    lastCloudHash=cloudHash;
    try{localStorage.setItem('aq_last_sync_at',new Date().toISOString())}catch(_){}
@@ -527,6 +593,9 @@ window.aqCloudRepairReplace=async()=>{
   }
   await setDoc(COMPANY_DATA_REF(),{schemaVersion:1,companyId:'al-qadir-traders',ownerUid:OWNER_UID,data:cloudData,updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString(),updatedBy:currentUser.uid});
   await aqApplyCloudData(cloudData);
+  /* Repair hi restore hold ka asal exit hai: cloud ab is device ka data
+     hai, is liye hold aur banner khatam. */
+  aqClearRestoreHold();
   lastCloudHash=aqDataHash(cloudData);
   try{localStorage.setItem('aq_last_sync_at',new Date().toISOString());localStorage.setItem('aq_live_on','1');}catch(_){}
   liveSyncEnabled=true;
@@ -547,6 +616,7 @@ window.aqCloudRepairReplace=async()=>{
 window.AQ_CLOUD_SYNC_LOCAL=()=>{
  if(applyingCloud)return;
  localVer++;setDirty(true);
+ if(aqRestoreHoldActive()){showRestoreHoldBanner();return;}
  if(!navigator.onLine){say('Offline: changes is device par save hain, internet aate hi cloud par sync ho jayengi.');return;}
  if(!liveSyncEnabled||!currentUser||profile?.status!=='approved'){
   if(currentUser&&profile?.status==='approved'&&!liveSyncEnabled){
@@ -563,7 +633,8 @@ window.AQ_CLOUD_SYNC_LOCAL=()=>{
 window.addEventListener('online',()=>{
  if(!currentUser||profile?.status!=='approved')return;
  say('Internet wapas aa gaya.',true);
- if(isDirty()&&liveSyncEnabled){pushLocalToCloud('Offline changes cloud par sync ho gayi.').catch(e=>say('Cloud sync failed: '+(e.code||e.message)));}
+ if(aqRestoreHoldActive()){showRestoreHoldBanner();if(!liveUnsub)startSharedCloudListener();}
+ else if(isDirty()&&liveSyncEnabled){pushLocalToCloud('Offline changes cloud par sync ho gayi.').catch(e=>say('Cloud sync failed: '+(e.code||e.message)));}
  else if(!liveUnsub)startSharedCloudListener();
  pill();
 });
@@ -600,7 +671,7 @@ window.aqFirebaseRestore=async()=>{
  if(!confirm('Cloud backup restore karna hai? Current local data pehle JSON safety file mein download hoga.'))return;
  try{const s=await getDoc(doc(dbCloud,'users',currentUser.uid,'agency','main'));if(!s.exists())return say('Cloud backup nahi mila.');
  const local=window.AQ_EXPORT_LOCAL_DATA(),blob=new Blob([JSON.stringify(local,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='AL_QADIR_BEFORE_RESTORE.json';a.click();URL.revokeObjectURL(url);
- await aqApplyCloudData(aqStripLocalOnly(s.data().data));say('Cloud restore complete. Safety backup downloaded.',true);
+ aqSetRestoreHold(true);await aqApplyCloudData(aqStripLocalOnly(s.data().data));setDirty(true);say('Cloud restore complete. Safety backup downloaded. Sync roka hua hai taake shared cloud ka purana data wapas na aye.',true);
  }catch(e){say('Cloud restore failed: '+(e.code||e.message));}
 };
 
@@ -635,7 +706,7 @@ window.aqSendResetLink=async()=>{
  const showLast=()=>{let t='';try{t=localStorage.getItem('aq_last_sync_at')||''}catch(_){}const el=$('aqqsLast');if(el)el.textContent='Last sync: '+(t?new Date(t).toLocaleString():'—')};
  let syncBusy=false;
  $('aqqsRefresh').onclick=()=>{const b=$('aqqsRefresh');b.disabled=true;b.textContent='…';try{if(window.AQ_REFRESH_SYSTEM){const ok=window.AQ_REFRESH_SYSTEM();say(ok?'System refreshed.':'Refresh failed.',!!ok)}else{location.reload()}}catch(e){say('Refresh failed: '+(e.message||e))}finally{setTimeout(()=>{b.disabled=false;b.textContent='↻'},500)};showLast();net()};
- $('aqqsSync').onclick=async()=>{if(syncBusy)return;if(!navigator.onLine){say('Offline: internet reconnect hone par sync ho jayegi.');return}if(!currentUser||profile?.status!=='approved'){say('Cloud sync ke liye approved account sign in hona zaroori hai.');return}if(!liveSyncEnabled){say('Live sync abhi connect nahi hai. Other Settings kholein (upar logo par 7 clicks, phir Owner PIN) \u2192 Firebase Account & Cloud Backup \u2192 Connect Shared Cloud Data dabayein. Phir sync ho jayegi.');return}if(!isDirty()){say('Data pehle se cloud ke sath up to date hai.',true);return}syncBusy=true;net();const b=$('aqqsSync');b.textContent='…';try{await pushLocalToCloud('Manual sync complete.');showLast()}catch(e){say('Sync failed: '+(e.code||e.message));}finally{syncBusy=false;b.textContent='☁';net();showLast()}};
- const autoTick=async()=>{net();showLast();if(navigator.onLine&&currentUser&&profile?.status==='approved'&&liveSyncEnabled&&isDirty()&&!syncBusy){syncBusy=true;net();try{await pushLocalToCloud('Automatic sync complete.');showLast()}catch(e){console.warn('Auto sync check failed',e);say('Automatic sync failed: '+(e.code||e.message))}finally{syncBusy=false;net()}}};
+ $('aqqsSync').onclick=async()=>{if(syncBusy)return;if(!navigator.onLine){say('Offline: internet reconnect hone par sync ho jayegi.');return}if(!currentUser||profile?.status!=='approved'){say('Cloud sync ke liye approved account sign in hona zaroori hai.');return}if(aqRestoreHoldActive()){showRestoreHoldBanner();say('Backup restore hold laga hua hai — sync roka hua hai. Cloud Repair chalao ya upar banner se merge resume karo.');return}if(!liveSyncEnabled){say('Live sync abhi connect nahi hai. Other Settings kholein (upar logo par 7 clicks, phir Owner PIN) \u2192 Firebase Account & Cloud Backup \u2192 Connect Shared Cloud Data dabayein. Phir sync ho jayegi.');return}if(!isDirty()){say('Data pehle se cloud ke sath up to date hai.',true);return}syncBusy=true;net();const b=$('aqqsSync');b.textContent='…';try{await pushLocalToCloud('Manual sync complete.');showLast()}catch(e){say('Sync failed: '+(e.code||e.message));}finally{syncBusy=false;b.textContent='☁';net();showLast()}};
+ const autoTick=async()=>{net();showLast();if(navigator.onLine&&currentUser&&profile?.status==='approved'&&liveSyncEnabled&&isDirty()&&!syncBusy&&!aqRestoreHoldActive()){syncBusy=true;net();try{await pushLocalToCloud('Automatic sync complete.');showLast()}catch(e){console.warn('Auto sync check failed',e);say('Automatic sync failed: '+(e.code||e.message))}finally{syncBusy=false;net()}}};
  window.addEventListener('online',()=>{net();autoTick()});window.addEventListener('offline',net);net();showLast();setInterval(autoTick,30000);
 })();
