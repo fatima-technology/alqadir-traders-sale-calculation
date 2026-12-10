@@ -1,7 +1,7 @@
 // AL QADIR TRADERS - Service Worker: offline support + automatic updates.
 // Online  -> always fetches the newest files from GitHub Pages (auto update).
 // Offline -> serves the last saved copy, so the app keeps working without internet.
-const V = 'aq-sw-v2';
+const V = 'aq-sw-v3';
 const CORE = ['./', './index.html', './firebase-cloud.js', './firebase-config.js', './offline.html'];
 const WARM = [
   'https://www.gstatic.com/firebasejs/13.4.0/firebase-app.js',
