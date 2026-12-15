@@ -251,6 +251,25 @@ function aqMergeCloudData(local,cloud){
     const t=Number(tomb[aqRowKeyOf(x)])||0;
     return !(t>0&&t>=aqTsOf(x));
    });
+   if(k==='shops'){
+    /* Do devices offline aik hi nayi shop add kar dein to same-name/
+       different-id rows ban jati hain (auto-add, Build 2026-12-15.2).
+       Entries shop ko NAAM se refer karti hain — shopId code mein kahin
+       nahi — is liye aik naam ki aik hi row rakho: nayi _ts wali jeetti
+       hai, _ts barabar ho to jis par booker laga hai wo. Tombstone
+       filter oopar pehle ho chuka hai, delete ki hui shop dedupe se
+       wapas nahi ati. */
+    const byName=new Map(),deduped=[];
+    out[k].forEach(x=>{
+     const nm=String((x&&x.name)||'').trim().replace(/\s+/g,' ').toLowerCase();
+     if(!nm){deduped.push(x);return}
+     if(!byName.has(nm)){byName.set(nm,deduped.length);deduped.push(x);return}
+     const cur=deduped[byName.get(nm)];
+     const better=aqTsOf(x)>aqTsOf(cur)||(aqTsOf(x)===aqTsOf(cur)&&!String(cur.booker||'').trim()&&String(x.booker||'').trim());
+     if(better)deduped[byName.get(nm)]=x;
+    });
+    out[k]=deduped;
+   }
   }else if(k==='dailyInputs'&&((lv&&typeof lv==='object')||(cv&&typeof cv==='object'))){
    const tomb=deleted.dailyInputs||{};
    const ld=lv&&typeof lv==='object'?lv:{},cd=cv&&typeof cv==='object'?cv:{};
