@@ -29,6 +29,7 @@ const boot=(()=>{const el=$('aqBoot');if(!el)return{show(){},step(){},waitCloud(
  };})();
 const say=(m,ok=false)=>{const e=statusEl();if(e){e.textContent=m;e.style.color=ok?'#137a49':'#b45309';}aqToast(m,ok);};
 function aqToast(m,ok=false){try{let d=document.getElementById('aqToast');if(!d){d=document.createElement('div');d.id='aqToast';d.style.cssText='position:fixed;top:14px;left:50%;transform:translateX(-50%) translateY(-8px);z-index:99999;max-width:min(92vw,560px);padding:12px 18px;border-radius:12px;font:700 13.5px Inter,system-ui,sans-serif;color:#fff;box-shadow:0 10px 30px rgba(0,0,0,.35);opacity:0;pointer-events:none;transition:opacity .25s,transform .25s;text-align:center;line-height:1.45';document.body.appendChild(d);}d.textContent=m;d.style.background='#ffffff';d.style.color='#17212b';d.style.border='1px solid #e7eaf0';d.style.borderLeft='5px solid '+(ok?'#15803d':'#d97706');d.style.opacity='1';d.style.transform='translateX(-50%) translateY(0)';clearTimeout(d._t);d._t=setTimeout(()=>{d.style.opacity='0';d.style.transform='translateX(-50%) translateY(-8px)';},ok?5000:9000);}catch(_){}}
+window.aqToast=aqToast;
 const authMessage=(m,t='error')=>{const e=$('aqAuthMessage');if(e){e.textContent=m;e.className='aq-auth-message show '+t;}};
 const clearMsg=()=>{const e=$('aqAuthMessage');if(e){e.textContent='';e.className='aq-auth-message';}};
 const err=e=>({
@@ -167,6 +168,7 @@ try{
   say(user.uid===OWNER_UID?'Signed in as Main Owner. Full access.':'Approved user: '+(profile?.role||'User'),true);
   if(user.uid===OWNER_UID){boot.done();if(navigator.onLine)startSharedCloudListener();}
   renderSyncBanner();pill();
+  if(window.AQ_AUTO_BACKUP_CHECK)window.AQ_AUTO_BACKUP_CHECK('signin');
  });
 }catch(e){console.error(e);boot.done();setGate(true);authMessage('Firebase setup error: '+e.message);say('Firebase error: '+e.message);}
 /* Stable content hash: keys ki tartib badalne se hash nahi badalta, is liye
@@ -658,6 +660,34 @@ window.aqResetOwnerPin=async()=>{
 };
 window.forgotPastEditPin=()=>{window.aqResetOwnerPin();};
 window.aqFirebaseLogout=()=>signOut(auth);
+
+/* Rozana auto cloud-backup (Build 2026-12-15.1): index.html ka
+   aqAutoBackupCheck roz aik dafa ye bulata hai. Wahi doc aur wahi shape
+   jo manual "Upload Local Backup" (aqFirebaseUpload) ki hai — sirf
+   confirm dialog nahi, aur restore hold mein bilkul skip (restored data
+   cloud backup par nahi charhna chahiye jab tak Owner repair/resume na
+   kare). Fail ho to wahi laal banner wala rasta hai aur date mark nahi
+   hoti, taake agla check dobara koshish kare. */
+window.AQ_AUTO_CLOUD_BACKUP=async()=>{
+ if(aqRestoreHoldActive())return false;
+ if(!currentUser||profile?.status!=='approved')return false;
+ if(!navigator.onLine)return false;
+ if(typeof window.AQ_EXPORT_LOCAL_DATA!=='function')return false;
+ try{
+  const snapshot=aqStripLocalOnly(window.AQ_EXPORT_LOCAL_DATA());
+  const json=JSON.stringify(snapshot),bytes=new TextEncoder().encode(json).length;
+  if(bytes>CLOUD_MAX_BYTES){
+   showSyncBanner('Auto cloud backup ruka hai: data size limit se bara hai ('+Math.ceil(bytes/1024)+' KB / 850 KB). Backup is device par download ho sakta hai, cloud par nahi gaya.');
+   return false;
+  }
+  await setDoc(doc(dbCloud,'users',currentUser.uid,'agency','main'),{schemaVersion:1,ownerUid:currentUser.uid,data:snapshot,updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString()});
+  return true;
+ }catch(e){
+  console.error(e);
+  showSyncBanner('Auto cloud backup nahi ho saka: '+(e.code||e.message)+' — agle check par dobara koshish hogi.');
+  return false;
+ }
+};
 window.aqFirebaseUpload=async()=>{
  if(!currentUser||profile?.status!=='approved')return say('Owner approval required.');
  if(typeof window.AQ_EXPORT_LOCAL_DATA!=='function')return say('Local data bridge unavailable.');
