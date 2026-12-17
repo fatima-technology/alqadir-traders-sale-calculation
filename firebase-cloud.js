@@ -427,7 +427,7 @@ function aqSetRestoreHold(on){
 }
 function aqClearRestoreHold(){aqSetRestoreHold(false);}
 function showRestoreHoldBanner(){renderSyncBanner();pill();}
-window.AQ_RESTORE_HOLD_CHANGED=()=>{renderSyncBanner();pill();};
+window.AQ_RESTORE_HOLD_CHANGED=()=>{renderSyncBanner();pill();window.__aqQuickSyncRender&&window.__aqQuickSyncRender();};
 /* Banner se merge resume: hold khatam, listener restart — Firestore mojooda
    cloud snapshot dobara bhejta hai aur normal newest-wins merge chal jata
    hai. lastCloudHash reset lazmi hai, warna purana hash match ho kar merge
@@ -472,30 +472,66 @@ function showSyncBanner(msg){
  syncError=msg;
  renderSyncBanner();
  pill();
+ window.__aqQuickSyncRender&&window.__aqQuickSyncRender();
 }
 function clearSyncBanner(){
  syncError='';
  renderSyncBanner();
  pill();
+ window.__aqQuickSyncRender&&window.__aqQuickSyncRender();
 }
-/* status pill: signed-in halat mein hamesha nazar ata hai — aakhri sync ka
-   time, sync ho raha hai, ya error. */
+/* status pill: signed-in halat mein hamesha nazar ata hai, lekin healthy
+   green state mein sirf chhota gol badge (data na dhake). Tap par sync
+   time + build stamp khulta hai aur 4 second baad khud band ho jata hai.
+   Error / offline / restore hold / syncing state LOUD expanded rehti
+   hai — auto-collapse kabhi nahi, taake masla chhup na jaye. */
+let pillExpanded=false,pillTimer=null,pillPrevState='';
+function aqPillScheduleCollapse(){
+ clearTimeout(pillTimer);
+ pillTimer=setTimeout(()=>{pillExpanded=false;pill();},4000);
+}
 function pill(flash){
  let p=document.getElementById('aqSyncPill');
- if(!p){p=document.createElement('div');p.id='aqSyncPill';p.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9500;padding:7px 14px;border-radius:20px;font:700 12px Inter,system-ui,sans-serif;color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.25);display:none;pointer-events:none';document.body.appendChild(p);}
- const hold=aqRestoreHoldActive();
- if(!currentUser&&!hold){p.style.display='none';return;}
- const off=!navigator.onLine,d=isDirty();
- p.style.display='block';
- if(hold){p.style.background='#92400e';p.textContent='⏸ Sync roka hua hai (restore)';}
- else if(syncError){p.style.background='#b42318';p.textContent='⚠ Sync ruka hai — upar warning dekhein';}
- else if(off){p.style.background=d?'#c2410c':'#475569';p.textContent=d?'● Offline — changes is device par safe hain':'● Offline mode';}
- else if(d){p.style.background='#b45309';p.textContent='↻ Cloud sync ho raha hai…';}
- else{
-  let t='';try{t=localStorage.getItem('aq_last_sync_at')||''}catch(_){}
-  p.style.background='#15803d';
-  p.textContent='✓ Sync ho gaya'+(t?' · '+new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'');
+ if(!p){
+  p=document.createElement('button');p.type='button';p.id='aqSyncPill';
+  p.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9500;padding:7px 14px;border-radius:20px;font:700 12px Inter,system-ui,sans-serif;color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.25);display:none';
+  p.onclick=()=>{
+   if(p.dataset.state!=='ok')return;
+   pillExpanded=!pillExpanded;
+   if(pillExpanded)aqPillScheduleCollapse();else clearTimeout(pillTimer);
+   pill();
+  };
+  document.body.appendChild(p);
  }
+ const hold=aqRestoreHoldActive();
+ if(!currentUser&&!hold){p.style.display='none';pillPrevState='';return;}
+ const off=!navigator.onLine,d=isDirty();
+ let state,bg,full;
+ if(hold){state='hold';bg='#92400e';full='⏸ Sync roka hua hai (restore)';}
+ else if(syncError){state='error';bg='#b42318';full='⚠ Sync ruka hai — upar warning dekhein';}
+ else if(off){state='offline';bg=d?'#c2410c':'#475569';full=d?'● Offline — changes is device par safe hain':'● Offline mode';}
+ else if(d){state='syncing';bg='#b45309';full='↻ Cloud sync ho raha hai…';}
+ else{
+  state='ok';bg='#15803d';
+  let t='';try{t=localStorage.getItem('aq_last_sync_at')||''}catch(_){}
+  full='✓ Sync ho gaya'+(t?' · '+new Date(t).toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'}):'')
+   +(window.AQ_BUILD?' · Build '+window.AQ_BUILD:'');
+ }
+ /* Maslay wali halat se theek honay par ya kamyab sync flash par
+    kuch dair expanded dikhao, phir khud compact ho jayega. */
+ if(state==='ok'&&(flash||(pillPrevState&&pillPrevState!=='ok'))){
+  pillExpanded=true;aqPillScheduleCollapse();
+ }
+ if(state!=='ok'){pillExpanded=true;clearTimeout(pillTimer);}
+ pillPrevState=state;
+ p.style.display='block';p.style.background=bg;
+ p.dataset.state=state;
+ p.classList.toggle('aq-compact',state==='ok'&&!pillExpanded);
+ p.classList.toggle('aq-expanded',state!=='ok'||pillExpanded);
+ p.classList.toggle('aq-loud',state!=='ok');
+ p.textContent=(state==='ok'&&!pillExpanded)?'✓':full;
+ p.title=full;p.setAttribute('aria-label',full);
+ p.setAttribute('aria-expanded',state==='ok'?String(pillExpanded):'true');
 }
 renderSyncBanner();pill();
 
@@ -747,15 +783,41 @@ window.aqSendResetLink=async()=>{
  try{if(!currentUser)throw new Error('Pehle sign in karein.');await sendPasswordResetEmail(auth,currentUser.email);if(st){st.textContent='Reset link '+currentUser.email+' par bhej diya gaya hai.';st.style.color='#067647';}}
  catch(e){if(st){st.textContent=e.code?err(e):e.message;st.style.color='#b42318';}}
 };
-/* Minimal Refresh / Sync / Online status controls. Existing data and cloud engine remain unchanged. */
+/* Minimal Refresh / Sync / Online status controls. Default compact:
+   sirf chhota cloud/dot badge taake data na dhake; tap par last-sync
+   detail + refresh/sync buttons khulte hain, 4s baad khud band.
+   Error/offline/restore-hold mein widget loud expanded rehta hai.
+   Existing data and cloud engine remain unchanged. */
 (()=>{
- const style=document.createElement('style');style.textContent=`#aqQuickSync{position:fixed;right:12px;bottom:14px;z-index:9499;display:flex;align-items:center;gap:7px;padding:8px 10px;background:#fff;border:1px solid #dbe2ea;border-radius:14px;box-shadow:0 5px 20px rgba(15,23,42,.15);font:600 12px system-ui;max-width:calc(100vw - 24px)}#aqQuickSync .aqqs-status{display:flex;align-items:center;gap:5px;white-space:nowrap;color:#475569}#aqQuickSync .aqqs-dot{width:8px;height:8px;border-radius:50%;background:#dc2626;display:inline-block}#aqQuickSync.online .aqqs-dot{background:#16a34a}#aqQuickSync button{border:0;border-radius:10px;width:38px;height:38px;padding:0;font-size:18px;line-height:38px;text-align:center;background:#eaf0f7;color:#26384b;font-weight:750;cursor:pointer}#aqQuickSync button.sync{background:#167c45;color:#fff}#aqQuickSync button:disabled{opacity:.55;cursor:wait}#aqQuickSync .aqqs-time{display:none;color:#64748b;font-size:10px;font-weight:500}@media(min-width:700px){#aqQuickSync .aqqs-time{display:block}}@media(max-width:560px){#aqQuickSync #aqqsNet{display:none}}@media(max-width:420px){#aqQuickSync{gap:5px;padding:6px}#aqQuickSync button{width:34px;height:34px;line-height:34px;font-size:16px}}`;document.head.appendChild(style);
- const bar=document.createElement('div');bar.id='aqQuickSync';bar.innerHTML=`<span class="aqqs-status"><i class="aqqs-dot"></i><span id="aqqsNet">Offline</span></span><span class="aqqs-time" id="aqqsLast">Last sync: —</span><button type="button" id="aqqsRefresh" title="Refresh" aria-label="Refresh">↻</button><button type="button" class="sync" id="aqqsSync" title="Sync Now" aria-label="Sync Now">☁</button>`;document.body.appendChild(bar);
- const net=()=>{const online=navigator.onLine;bar.classList.toggle('online',online);const n=$('aqqsNet');if(n)n.textContent=online?'Online':'Offline';const s=$('aqqsSync');if(s)s.disabled=!online||syncBusy;};
+ const style=document.createElement('style');style.textContent=`#aqQuickSync{position:fixed;right:12px;bottom:12px;z-index:9499;display:flex;align-items:center;gap:7px;padding:4px;background:#fff;border:1px solid #dbe2ea;border-radius:999px;box-shadow:0 5px 20px rgba(15,23,42,.15);font:600 12px system-ui;max-width:calc(100vw - 24px);opacity:.94}#aqQuickSync:hover,#aqQuickSync:focus-within{opacity:1}#aqQuickSync.expanded{padding:8px 10px;border-radius:14px;opacity:1}#aqQuickSync.loud{border-color:#e79aa7;background:#fff5f6;opacity:1}#aqQuickSync .aqqs-detail{display:none;align-items:center;gap:7px}#aqQuickSync.expanded .aqqs-detail{display:flex}#aqQuickSync.expanded #aqqsRefresh,#aqQuickSync.expanded #aqqsSync{display:block}#aqQuickSync #aqqsRefresh,#aqQuickSync #aqqsSync{display:none}#aqQuickSync .aqqs-status{display:flex;align-items:center;gap:5px;white-space:nowrap;color:#475569}#aqQuickSync .aqqs-dot{position:absolute;right:2px;top:2px;width:9px;height:9px;border:1.5px solid #fff;border-radius:50%;background:#dc2626;display:inline-block}#aqQuickSync.online .aqqs-dot{background:#16a34a}#aqQuickSync button{border:0;border-radius:10px;width:38px;height:38px;padding:0;font-size:18px;line-height:38px;text-align:center;background:#eaf0f7;color:#26384b;font-weight:750;cursor:pointer}#aqQuickSync button.sync{background:#167c45;color:#fff}#aqQuickSync #aqqsToggle{position:relative;border-radius:50%;background:#167c45;color:#fff;opacity:.92}#aqQuickSync:not(.online) #aqqsToggle{background:#b42318}#aqQuickSync.loud #aqqsToggle{background:#b42318;opacity:1}#aqQuickSync button:disabled{opacity:.55;cursor:wait}#aqQuickSync .aqqs-time{color:#64748b;font-size:10px;font-weight:500;white-space:nowrap}@media(max-width:560px){#aqQuickSync.expanded{flex-wrap:wrap;justify-content:flex-end}}@media(max-width:420px){#aqQuickSync{gap:5px}#aqQuickSync.expanded{padding:6px}#aqQuickSync button{width:34px;height:34px;line-height:34px;font-size:16px}}@media print{#aqQuickSync{display:none!important}}`;document.head.appendChild(style);
+ const bar=document.createElement('div');bar.id='aqQuickSync';
+ bar.innerHTML=`<button type="button" id="aqqsToggle" title="Sync status" aria-label="Sync status" aria-expanded="false">☁<i class="aqqs-dot"></i></button><span class="aqqs-detail"><span class="aqqs-status"><span id="aqqsNet">Offline</span></span><span class="aqqs-time" id="aqqsLast">Last sync: —</span></span><button type="button" id="aqqsRefresh" title="Refresh" aria-label="Refresh">↻</button><button type="button" class="sync" id="aqqsSync" title="Sync Now" aria-label="Sync Now">☁</button>`;
+ document.body.appendChild(bar);
+ let syncBusy=false,quickExpanded=false,quickTimer=null;
  const showLast=()=>{let t='';try{t=localStorage.getItem('aq_last_sync_at')||''}catch(_){}const el=$('aqqsLast');if(el)el.textContent='Last sync: '+(t?new Date(t).toLocaleString():'—')};
- let syncBusy=false;
- $('aqqsRefresh').onclick=()=>{const b=$('aqqsRefresh');b.disabled=true;b.textContent='…';try{if(window.AQ_REFRESH_SYSTEM){const ok=window.AQ_REFRESH_SYSTEM();say(ok?'System refreshed.':'Refresh failed.',!!ok)}else{location.reload()}}catch(e){say('Refresh failed: '+(e.message||e))}finally{setTimeout(()=>{b.disabled=false;b.textContent='↻'},500)};showLast();net()};
- $('aqqsSync').onclick=async()=>{if(syncBusy)return;if(!navigator.onLine){say('Offline: internet reconnect hone par sync ho jayegi.');return}if(!currentUser||profile?.status!=='approved'){say('Cloud sync ke liye approved account sign in hona zaroori hai.');return}if(aqRestoreHoldActive()){showRestoreHoldBanner();say('Backup restore hold laga hua hai — sync roka hua hai. Cloud Repair chalao ya upar banner se merge resume karo.');return}if(!liveSyncEnabled){say('Live sync abhi connect nahi hai. Other Settings kholein (upar logo par 7 clicks, phir Owner PIN) \u2192 Firebase Account & Cloud Backup \u2192 Connect Shared Cloud Data dabayein. Phir sync ho jayegi.');return}if(!isDirty()){say('Data pehle se cloud ke sath up to date hai.',true);return}syncBusy=true;net();const b=$('aqqsSync');b.textContent='…';try{await pushLocalToCloud('Manual sync complete.');showLast()}catch(e){say('Sync failed: '+(e.code||e.message));}finally{syncBusy=false;b.textContent='☁';net();showLast()}};
+ const loud=()=>!navigator.onLine||!!syncError||aqRestoreHoldActive();
+ const scheduleCollapse=()=>{clearTimeout(quickTimer);quickTimer=setTimeout(()=>{quickExpanded=false;net();},4000);};
+ const net=()=>{
+  const online=navigator.onLine,isLoud=loud();
+  if(isLoud){quickExpanded=true;clearTimeout(quickTimer);}
+  bar.classList.toggle('online',online);
+  bar.classList.toggle('loud',isLoud);
+  bar.classList.toggle('expanded',quickExpanded);
+  bar.classList.toggle('aq-compact',!quickExpanded);
+  bar.dataset.state=isLoud?(aqRestoreHoldActive()?'hold':(syncError?'error':'offline')):'ok';
+  const n=$('aqqsNet');if(n)n.textContent=aqRestoreHoldActive()?'Sync roka hua hai (restore)':(syncError?'Sync ruka hai':(online?'Online':'Offline'));
+  const s=$('aqqsSync');if(s)s.disabled=!online||syncBusy;
+  const tg=$('aqqsToggle');if(tg)tg.setAttribute('aria-expanded',String(quickExpanded));
+ };
+ window.__aqQuickSyncRender=()=>{showLast();net();};
+ $('aqqsToggle').onclick=()=>{
+  if(loud()){quickExpanded=true;net();return;}
+  quickExpanded=!quickExpanded;
+  if(quickExpanded)scheduleCollapse();else clearTimeout(quickTimer);
+  showLast();net();
+ };
+ $('aqqsRefresh').onclick=()=>{const b=$('aqqsRefresh');b.disabled=true;b.textContent='…';try{if(window.AQ_REFRESH_SYSTEM){const ok=window.AQ_REFRESH_SYSTEM();say(ok?'System refreshed.':'Refresh failed.',!!ok)}else{location.reload()}}catch(e){say('Refresh failed: '+(e.message||e))}finally{setTimeout(()=>{b.disabled=false;b.textContent='↻'},500)};showLast();net();if(!loud())scheduleCollapse();};
+ $('aqqsSync').onclick=async()=>{if(syncBusy)return;if(!navigator.onLine){say('Offline: internet reconnect hone par sync ho jayegi.');return}if(!currentUser||profile?.status!=='approved'){say('Cloud sync ke liye approved account sign in hona zaroori hai.');return}if(aqRestoreHoldActive()){showRestoreHoldBanner();say('Backup restore hold laga hua hai — sync roka hua hai. Cloud Repair chalao ya upar banner se merge resume karo.');return}if(!liveSyncEnabled){say('Live sync abhi connect nahi hai. Other Settings kholein (upar logo par 7 clicks, phir Owner PIN) \u2192 Firebase Account & Cloud Backup \u2192 Connect Shared Cloud Data dabayein. Phir sync ho jayegi.');return}if(!isDirty()){say('Data pehle se cloud ke sath up to date hai.',true);return}syncBusy=true;net();const b=$('aqqsSync');b.textContent='…';try{await pushLocalToCloud('Manual sync complete.');showLast()}catch(e){say('Sync failed: '+(e.code||e.message));}finally{syncBusy=false;b.textContent='☁';net();showLast();if(!loud())scheduleCollapse();}};
  const autoTick=async()=>{net();showLast();if(navigator.onLine&&currentUser&&profile?.status==='approved'&&liveSyncEnabled&&isDirty()&&!syncBusy&&!aqRestoreHoldActive()){syncBusy=true;net();try{await pushLocalToCloud('Automatic sync complete.');showLast()}catch(e){console.warn('Auto sync check failed',e);say('Automatic sync failed: '+(e.code||e.message))}finally{syncBusy=false;net()}}};
  window.addEventListener('online',()=>{net();autoTick()});window.addEventListener('offline',net);net();showLast();setInterval(autoTick,30000);
 })();
