@@ -316,19 +316,19 @@ async function startSharedCloudListener(){
       restore ke foran baad is device par wapas ghus jati hai. */
    if(aqRestoreHoldActive()){showRestoreHoldBanner();boot.done();return;}
    if(snap.metadata&&snap.metadata.hasPendingWrites)return;
-   if(!snap.exists()){say('Shared cloud data abhi Owner ne initialize nahi kiya.');boot.done();return;}
+   if(!snap.exists()){aqCloudMissing=true;pill();say('Shared cloud data abhi Owner ne initialize nahi kiya.');boot.done();return;}
    const payload=snap.data();
    if(!payload||!payload.data||typeof payload.data!=='object'){boot.done();return;}
    if(payload.ownerUid!==OWNER_UID){say('Cloud data owner verification failed.');boot.done();return;}
    const cloudData=aqStripLocalOnly(payload.data),cloudHash=aqDataHash(cloudData);
    /* Jo halat pehle hi is device par hai, usi ka snapshot dobara aye to kuch mat karo:
       na apply, na push, na toast. Yehi check dono devices ke loop ko rokta hai. */
-   if(cloudHash===lastCloudHash){boot.done();return;}
+   if(cloudHash===lastCloudHash){aqMarkCloudPulled();boot.done();return;}
    let localSnap=null;try{localSnap=aqStripLocalOnly(window.AQ_EXPORT_LOCAL_DATA());}catch(_){}
    if(localSnap&&aqDataHash(localSnap)===cloudHash){
     lastCloudHash=cloudHash;
     if(!liveSyncEnabled){liveSyncEnabled=true;say('Shared cloud data connected · sab kuch up to date.',true);}
-    boot.done();return;
+    aqMarkCloudPulled();boot.done();return;
    }
    /* Newest-wins merge: dono taraf ki rows milti hain, har row ki jo copy
       nayi (_ts bara) hai wahi rehti hai. Purani device connect ho to us ki
@@ -352,13 +352,27 @@ async function startSharedCloudListener(){
    }
    boot.done();
    if(aqRestoreHoldActive()){showRestoreHoldBanner();return;}
+   aqMarkCloudPulled();
    if(mergedHash===cloudHash){
+    aqPushHeld=false;
     setDirty(false);
     say('Shared cloud data connected · latest data loaded.',true);
     return;
    }
    setDirty(true);
-   pushLocalToCloud(wasDirty?'Offline changes cloud par sync ho gayi.':'Data cloud ke sath sync ho gaya.');
+   /* Session entry gate: merged local cloud se alag hai (is device ki
+      purani/local-only tabdeeli), lekin is session mein entry nahi hui
+      to push bilkul nahi — cloud ka naya data local par aa gaya hai,
+      local farq agli entry (ya manual Sync button) par hi cloud jayega.
+      Purani device khulne se purana data cloud par kabhi nahi charhta. */
+   const explicitOnce=aqExplicitPushOnce;aqExplicitPushOnce=false;
+   if(aqPushAllowed(explicitOnce)){
+    aqPushHeld=false;
+    pushLocalToCloud(wasDirty?'Offline changes cloud par sync ho gayi.':'Data cloud ke sath sync ho gaya.',{explicit:explicitOnce});
+   }else{
+    aqPushHeld=true;pill();
+    say('Latest cloud data load ho gaya hai — is device ki tabdeeli nayi entry par cloud par jayegi.',true);
+   }
 
   },e=>{console.error(e);liveAlive=false;liveUnsub=null;say('Live cloud read failed: '+(e.code||e.message));boot.done();});
  }catch(e){say('Cloud listener failed: '+(e.code||e.message));}
@@ -387,19 +401,19 @@ window.aqStartLiveSync=async()=>{
     if(!confirm('Is device par offline changes hain jo cloud par nahi gaye. OK = ye changes cloud par upload honge (cloud ki purani copy pehle device par safe rakhi jayegi). Cancel = kuch change na karein.'))return;
     safetyBackup('Offline changes cloud par bhejne se pehle');
     try{localStorage.setItem('aq_cloud_copy_before_merge',JSON.stringify({savedAt:new Date().toISOString(),payload:d.data}));}catch(_){}
-    await pushLocalToCloud('Offline changes cloud par sync ho gayi.');
+    await pushLocalToCloud('Offline changes cloud par sync ho gayi.',{explicit:true});
     if(liveUnsub){liveUnsub();liveUnsub=null;}liveSyncEnabled=true;try{localStorage.setItem('aq_live_on','1');}catch(_){}startSharedCloudListener();return;
    }
    if(!confirm('Shared cloud data pehle se mojood hai. OK = cloud data is device par load karein. Cancel = kuch change na karein.'))return;
    const local=window.AQ_EXPORT_LOCAL_DATA();
    const blob=new Blob([JSON.stringify(local,null,2)],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='AL_QADIR_BEFORE_CLOUD_CONNECT.json';a.click();URL.revokeObjectURL(url);
-   await aqApplyCloudData(aqStripLocalOnly(d.data));
+   await aqApplyCloudData(aqStripLocalOnly(d.data));aqMarkCloudPulled();
   }else{
    if(!confirm('Pehli dafa local data ko AL QADIR shared cloud par upload karna hai? Pehle local data ka export backup bhi download hoga.'))return;
    const data=aqStripLocalOnly(window.AQ_EXPORT_LOCAL_DATA()),json=JSON.stringify(data),bytes=new TextEncoder().encode(json).length;
    if(bytes>CLOUD_MAX_BYTES)throw new Error('Data 850 KB se bara hai; single-document sync enable nahi ki ja sakti.');
    const blob=new Blob([json],{type:'application/json'}),url=URL.createObjectURL(blob),a=document.createElement('a');a.href=url;a.download='AL_QADIR_BEFORE_CLOUD_INITIALIZE.json';a.click();URL.revokeObjectURL(url);
-   await setDoc(ref,{schemaVersion:1,companyId:'al-qadir-traders',ownerUid:OWNER_UID,data,updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString(),updatedBy:currentUser.uid});
+   await setDoc(ref,{schemaVersion:1,companyId:'al-qadir-traders',ownerUid:OWNER_UID,data,buildStamp:window.AQ_BUILD||'',updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString(),updatedBy:currentUser.uid});aqMarkCloudPulled();
   }
   if(liveUnsub){liveUnsub();liveUnsub=null;}liveSyncEnabled=true;try{localStorage.setItem('aq_live_on','1');}catch(_){}startSharedCloudListener();
   say('Shared cloud connected. Keep this tab online while syncing.',true);
@@ -407,6 +421,20 @@ window.aqStartLiveSync=async()=>{
  finally{if(b)b.disabled=false;}
 };
 let localVer=0;
+/* Session entry gate (Build 2026-12-20.1, Khan ka rule): "system tabhi
+   data cloud pe daly jab koi entry ki jay, entry ke ilawa system dosra
+   data na daly." Entry ka signal index.html ka persist() deta hai
+   (window.AQ_SESSION_HAS_ENTRY). Bina entry ke push ke tamam raste —
+   snapshot merge, online reconnect, 30s auto-sync, watchdog — band
+   hain; sirf cloud se pull/merge hota hai. Explicit user actions
+   (Cloud Repair, Connect, manual Sync button, restore-resume) gate se
+   bahir hain kyunke user khud dabata hai. aqCloudPulledThisSession
+   tab true hota hai jab cloud ka data is session mein local par aa
+   chuka ho — sabz pill aur cloud auto-backup isi par chalte hain. */
+let aqCloudPulledThisSession=false,aqCloudMissing=false,aqPushHeld=false,aqExplicitPushOnce=false;
+function aqSessionHasEntry(){try{return typeof window.AQ_SESSION_HAS_ENTRY==='function'&&window.AQ_SESSION_HAS_ENTRY()===true;}catch(_){return false;}}
+function aqPushAllowed(explicit){return !!explicit||aqSessionHasEntry();}
+function aqMarkCloudPulled(){const first=!aqCloudPulledThisSession;aqCloudPulledThisSession=true;aqCloudMissing=false;pill();if(first&&window.AQ_AUTO_BACKUP_CHECK)window.AQ_AUTO_BACKUP_CHECK('cloud-pull');}
 const isDirty=()=>{try{return localStorage.getItem('aq_dirty')==='1';}catch(_){return false;}};
 
 const setDirty=v=>{try{v?localStorage.setItem('aq_dirty','1'):localStorage.removeItem('aq_dirty');}catch(_){}pill();};
@@ -435,6 +463,7 @@ window.AQ_RESTORE_HOLD_CHANGED=()=>{renderSyncBanner();pill();window.__aqQuickSy
 async function aqResumeSyncAfterRestore(){
  if(!aqRestoreHoldActive())return;
  aqClearRestoreHold();
+ aqExplicitPushOnce=true;
  lastCloudHash='';
  say('Sync dobara shuru ho gaya hai — cloud data ke sath merge ho raha hai.',true);
  if(!currentUser||profile?.status!=='approved'||!navigator.onLine){pill();return;}
@@ -496,7 +525,7 @@ function pill(flash){
   p=document.createElement('button');p.type='button';p.id='aqSyncPill';
   p.style.cssText='position:fixed;left:12px;bottom:12px;z-index:9500;padding:7px 14px;border-radius:20px;font:700 12px Inter,system-ui,sans-serif;color:#fff;box-shadow:0 6px 18px rgba(0,0,0,.25);display:none';
   p.onclick=()=>{
-   if(p.dataset.state!=='ok')return;
+   if(!['ok','held','loading'].includes(p.dataset.state))return;
    pillExpanded=!pillExpanded;
    if(pillExpanded)aqPillScheduleCollapse();else clearTimeout(pillTimer);
    pill();
@@ -510,6 +539,9 @@ function pill(flash){
  if(hold){state='hold';bg='#92400e';full='⏸ Sync roka hua hai (restore)';}
  else if(syncError){state='error';bg='#b42318';full='⚠ Sync ruka hai — upar warning dekhein';}
  else if(off){state='offline';bg=d?'#c2410c':'#475569';full=d?'● Offline — changes is device par safe hain':'● Offline mode';}
+ else if(aqCloudMissing){state='missing';bg='#b45309';full='● Cloud data abhi initialize nahi hua hai';}
+ else if(!aqCloudPulledThisSession){state='loading';bg='#475569';full='● Cloud se latest data load ho raha hai…';}
+ else if(d&&!aqSessionHasEntry()){state='held';bg='#b45309';full='● Cloud data load ho gaya — sync nayi entry par hoga';}
  else if(d){state='syncing';bg='#b45309';full='↻ Cloud sync ho raha hai…';}
  else{
   state='ok';bg='#15803d';
@@ -519,19 +551,20 @@ function pill(flash){
  }
  /* Maslay wali halat se theek honay par ya kamyab sync flash par
     kuch dair expanded dikhao, phir khud compact ho jayega. */
- if(state==='ok'&&(flash||(pillPrevState&&pillPrevState!=='ok'))){
+ const calm=['ok','held','loading'].includes(state);
+ if(calm&&(flash||(pillPrevState&&!['ok','held','loading'].includes(pillPrevState)))){
   pillExpanded=true;aqPillScheduleCollapse();
  }
- if(state!=='ok'){pillExpanded=true;clearTimeout(pillTimer);}
+ if(!calm){pillExpanded=true;clearTimeout(pillTimer);}
  pillPrevState=state;
  p.style.display='block';p.style.background=bg;
  p.dataset.state=state;
- p.classList.toggle('aq-compact',state==='ok'&&!pillExpanded);
- p.classList.toggle('aq-expanded',state!=='ok'||pillExpanded);
- p.classList.toggle('aq-loud',state!=='ok');
- p.textContent=(state==='ok'&&!pillExpanded)?'✓':full;
+ p.classList.toggle('aq-compact',calm&&!pillExpanded);
+ p.classList.toggle('aq-expanded',!calm||pillExpanded);
+ p.classList.toggle('aq-loud',!calm);
+ p.textContent=(calm&&!pillExpanded)?({ok:'✓',held:'●',loading:'…'}[state]||'✓'):full;
  p.title=full;p.setAttribute('aria-label',full);
- p.setAttribute('aria-expanded',state==='ok'?String(pillExpanded):'true');
+ p.setAttribute('aria-expanded',calm?String(pillExpanded):'true');
 }
 renderSyncBanner();pill();
 
@@ -564,10 +597,16 @@ window.aqRestoreSafety=async i=>{
    Purani device ka push nayi cloud rows ko kabhi erase nahi kar sakta.
    Read fail ho to andha overwrite bilkul nahi — banner lagta hai aur
    dirty flag on rehta hai taake sync khud dobara koshish kare. */
-async function pushLocalToCloud(okMsg){
+async function pushLocalToCloud(okMsg,opts){
  /* Restore hold mein push bilkul nahi — dirty flag on rehta hai, aur
     hold banner hi asal message hai (alag error banner nahi lagta). */
  if(aqRestoreHoldActive()){setDirty(true);showRestoreHoldBanner();return false;}
+ /* Session entry gate: is session mein entry nahi hui aur ye explicit
+    user action bhi nahi, to cloud par kuch nahi jayega — chahe dirty
+    flag purani session se on ho, internet wapas aya ho, ya auto-sync
+    timer chala ho. Dirty on rehta hai, pill held state dikhata hai. */
+ if(!aqPushAllowed(opts&&opts.explicit)){aqPushHeld=true;setDirty(true);pill();return false;}
+ aqPushHeld=false;
  const ver=localVer;
  try{
   const local=aqStripLocalOnly(window.AQ_EXPORT_LOCAL_DATA());
@@ -593,16 +632,16 @@ async function pushLocalToCloud(okMsg){
   if(cloudData&&mergedHash===cloudHash){
    lastCloudHash=cloudHash;
    try{localStorage.setItem('aq_last_sync_at',new Date().toISOString())}catch(_){}
-   clearSyncBanner();
+   clearSyncBanner();aqMarkCloudPulled();
    if(ver===localVer)setDirty(false);else pill();
    return true;
   }
-  await setDoc(COMPANY_DATA_REF(),{schemaVersion:1,companyId:'al-qadir-traders',ownerUid:OWNER_UID,data:merged,updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString(),updatedBy:currentUser.uid});
+  await setDoc(COMPANY_DATA_REF(),{schemaVersion:1,companyId:'al-qadir-traders',ownerUid:OWNER_UID,data:merged,buildStamp:window.AQ_BUILD||'',updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString(),updatedBy:currentUser.uid});
   lastCloudHash=mergedHash;
   try{localStorage.setItem('aq_last_sync_at',new Date().toISOString())}catch(_){}
-  clearSyncBanner();
+  clearSyncBanner();aqMarkCloudPulled();
   if(ver===localVer){setDirty(false);pill(true);say(okMsg||'All changes synced to shared cloud.',true);}
-  else{say('Naye changes aa gaye, dobara sync ho raha hai…');clearTimeout(cloudWriteTimer);cloudWriteTimer=setTimeout(()=>pushLocalToCloud(),800);}
+  else{say('Naye changes aa gaye, dobara sync ho raha hai…');clearTimeout(cloudWriteTimer);cloudWriteTimer=setTimeout(()=>pushLocalToCloud(undefined,{explicit:!!(opts&&opts.explicit)}),800);}
   return true;
  }catch(e){
   console.error(e);
@@ -648,11 +687,12 @@ window.aqCloudRepairReplace=async()=>{
    }catch(_){}
    if(window.aqListSafety)window.aqListSafety();
   }
-  await setDoc(COMPANY_DATA_REF(),{schemaVersion:1,companyId:'al-qadir-traders',ownerUid:OWNER_UID,data:cloudData,updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString(),updatedBy:currentUser.uid});
+  await setDoc(COMPANY_DATA_REF(),{schemaVersion:1,companyId:'al-qadir-traders',ownerUid:OWNER_UID,data:cloudData,buildStamp:window.AQ_BUILD||'',updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString(),updatedBy:currentUser.uid});
   await aqApplyCloudData(cloudData);
   /* Repair hi restore hold ka asal exit hai: cloud ab is device ka data
      hai, is liye hold aur banner khatam. */
   aqClearRestoreHold();
+  aqPushHeld=false;aqMarkCloudPulled();
   lastCloudHash=aqDataHash(cloudData);
   try{localStorage.setItem('aq_last_sync_at',new Date().toISOString());localStorage.setItem('aq_live_on','1');}catch(_){}
   liveSyncEnabled=true;
@@ -672,7 +712,12 @@ window.aqCloudRepairReplace=async()=>{
 
 window.AQ_CLOUD_SYNC_LOCAL=()=>{
  if(applyingCloud)return;
- localVer++;setDirty(true);
+ localVer++;
+ /* Entry gate: system persist (migration/logo/replace) yahan tak ata hi
+    nahi, aur agar koi aur rasta bina entry ke bula le to bhi dirty ya
+    push nahi hoga. */
+ if(!aqSessionHasEntry()){pill();return;}
+ setDirty(true);
  if(aqRestoreHoldActive()){showRestoreHoldBanner();return;}
  if(!navigator.onLine){say('Offline: changes is device par save hain, internet aate hi cloud par sync ho jayengi.');return;}
  if(!liveSyncEnabled||!currentUser||profile?.status!=='approved'){
@@ -709,7 +754,7 @@ window.aqResetOwnerPin=async()=>{
   const data=window.AQ_EXPORT_LOCAL_DATA();data.security=data.security||{};
   data.security.pastEditPinHash='';data.security.pastEditPinSalt='';data.security.pinFails=0;data.security.pinLockUntil=0;data.security.pinLen=0;
   await window.AQ_REPLACE_LOCAL_DATA(data);
-  try{window.AQ_CLOUD_SYNC_LOCAL&&window.AQ_CLOUD_SYNC_LOCAL();}catch(_){}
+  try{if(window.AQ_MARK_SESSION_ENTRY)window.AQ_MARK_SESSION_ENTRY();window.AQ_CLOUD_SYNC_LOCAL&&window.AQ_CLOUD_SYNC_LOCAL();}catch(_){}
   alert('Owner PIN clear ho gaya. Ab is PIN wale box ko band karein (bahir click ya Esc), phir dobara logo par 7 clicks karein — Settings ab bina PIN ke khul jayegi, wahan naya PIN set kar lein.');
  }catch(e){alert('PIN clear nahi ho saka: '+(e.message||e));}
 };
@@ -727,6 +772,11 @@ window.AQ_AUTO_CLOUD_BACKUP=async()=>{
  if(aqRestoreHoldActive())return false;
  if(!currentUser||profile?.status!=='approved')return false;
  if(!navigator.onLine)return false;
+ /* Entry gate: purani device khulne par us ka purana local data cloud
+    backup par nahi charhega. Backup tab likha jata hai jab is session
+    mein entry hui ho ya cloud ka latest data local par aa chuka ho.
+    Date mark nahi hoti, agla check (pull ke baad) dobara koshish karega. */
+ if(!aqSessionHasEntry()&&!aqCloudPulledThisSession)return false;
  if(typeof window.AQ_EXPORT_LOCAL_DATA!=='function')return false;
  try{
   const snapshot=aqStripLocalOnly(window.AQ_EXPORT_LOCAL_DATA());
@@ -735,7 +785,7 @@ window.AQ_AUTO_CLOUD_BACKUP=async()=>{
    showSyncBanner('Auto cloud backup ruka hai: data size limit se bara hai ('+Math.ceil(bytes/1024)+' KB / 850 KB). Backup is device par download ho sakta hai, cloud par nahi gaya.');
    return false;
   }
-  await setDoc(doc(dbCloud,'users',currentUser.uid,'agency','main'),{schemaVersion:1,ownerUid:currentUser.uid,data:snapshot,updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString()});
+  await setDoc(doc(dbCloud,'users',currentUser.uid,'agency','main'),{schemaVersion:1,ownerUid:currentUser.uid,data:snapshot,buildStamp:window.AQ_BUILD||'',updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString()});
   return true;
  }catch(e){
   console.error(e);
@@ -748,7 +798,7 @@ window.aqFirebaseUpload=async()=>{
  if(typeof window.AQ_EXPORT_LOCAL_DATA!=='function')return say('Local data bridge unavailable.');
  if(!confirm('Local business data ka cloud backup upload karna hai?'))return;
  try{const snapshot=aqStripLocalOnly(window.AQ_EXPORT_LOCAL_DATA()),json=JSON.stringify(snapshot),bytes=new TextEncoder().encode(json).length;if(bytes>850000)return say('Backup 850 KB se bara hai. Upload roka gaya.');
- await setDoc(doc(dbCloud,'users',currentUser.uid,'agency','main'),{schemaVersion:1,ownerUid:currentUser.uid,data:snapshot,updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString()});say('Cloud backup successful: '+Math.ceil(bytes/1024)+' KB',true);
+ await setDoc(doc(dbCloud,'users',currentUser.uid,'agency','main'),{schemaVersion:1,ownerUid:currentUser.uid,data:snapshot,buildStamp:window.AQ_BUILD||'',updatedAt:serverTimestamp(),clientUpdatedAt:new Date().toISOString()});say('Cloud backup successful: '+Math.ceil(bytes/1024)+' KB',true);
  }catch(e){say('Cloud upload failed: '+(e.code||e.message));}
 };
 window.aqFirebaseRestore=async()=>{
@@ -817,7 +867,7 @@ window.aqSendResetLink=async()=>{
   showLast();net();
  };
  $('aqqsRefresh').onclick=()=>{const b=$('aqqsRefresh');b.disabled=true;b.textContent='…';try{if(window.AQ_REFRESH_SYSTEM){const ok=window.AQ_REFRESH_SYSTEM();say(ok?'System refreshed.':'Refresh failed.',!!ok)}else{location.reload()}}catch(e){say('Refresh failed: '+(e.message||e))}finally{setTimeout(()=>{b.disabled=false;b.textContent='↻'},500)};showLast();net();if(!loud())scheduleCollapse();};
- $('aqqsSync').onclick=async()=>{if(syncBusy)return;if(!navigator.onLine){say('Offline: internet reconnect hone par sync ho jayegi.');return}if(!currentUser||profile?.status!=='approved'){say('Cloud sync ke liye approved account sign in hona zaroori hai.');return}if(aqRestoreHoldActive()){showRestoreHoldBanner();say('Backup restore hold laga hua hai — sync roka hua hai. Cloud Repair chalao ya upar banner se merge resume karo.');return}if(!liveSyncEnabled){say('Live sync abhi connect nahi hai. Other Settings kholein (upar logo par 7 clicks, phir Owner PIN) \u2192 Firebase Account & Cloud Backup \u2192 Connect Shared Cloud Data dabayein. Phir sync ho jayegi.');return}if(!isDirty()){say('Data pehle se cloud ke sath up to date hai.',true);return}syncBusy=true;net();const b=$('aqqsSync');b.textContent='…';try{await pushLocalToCloud('Manual sync complete.');showLast()}catch(e){say('Sync failed: '+(e.code||e.message));}finally{syncBusy=false;b.textContent='☁';net();showLast();if(!loud())scheduleCollapse();}};
+ $('aqqsSync').onclick=async()=>{if(syncBusy)return;if(!navigator.onLine){say('Offline: internet reconnect hone par sync ho jayegi.');return}if(!currentUser||profile?.status!=='approved'){say('Cloud sync ke liye approved account sign in hona zaroori hai.');return}if(aqRestoreHoldActive()){showRestoreHoldBanner();say('Backup restore hold laga hua hai — sync roka hua hai. Cloud Repair chalao ya upar banner se merge resume karo.');return}if(!liveSyncEnabled){say('Live sync abhi connect nahi hai. Other Settings kholein (upar logo par 7 clicks, phir Owner PIN) \u2192 Firebase Account & Cloud Backup \u2192 Connect Shared Cloud Data dabayein. Phir sync ho jayegi.');return}if(!isDirty()){say('Data pehle se cloud ke sath up to date hai.',true);return}syncBusy=true;net();const b=$('aqqsSync');b.textContent='…';try{await pushLocalToCloud('Manual sync complete.',{explicit:true});showLast()}catch(e){say('Sync failed: '+(e.code||e.message));}finally{syncBusy=false;b.textContent='☁';net();showLast();if(!loud())scheduleCollapse();}};
  const autoTick=async()=>{net();showLast();if(navigator.onLine&&currentUser&&profile?.status==='approved'&&liveSyncEnabled&&isDirty()&&!syncBusy&&!aqRestoreHoldActive()){syncBusy=true;net();try{await pushLocalToCloud('Automatic sync complete.');showLast()}catch(e){console.warn('Auto sync check failed',e);say('Automatic sync failed: '+(e.code||e.message))}finally{syncBusy=false;net()}}};
  window.addEventListener('online',()=>{net();autoTick()});window.addEventListener('offline',net);net();showLast();setInterval(autoTick,30000);
 })();
